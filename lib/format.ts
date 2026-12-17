@@ -36,5 +36,10 @@ export interface NetworkJson {
   days: number;
   generatedAt: string;
   routes: { s: string; m: Mode; c: string; t: string }[];
-  stations: { i: number; n: string; la: number; lo: number; m: number; r: number[] }[];
+  /**
+   * `la`/`lo` is the station's own position: one of its stops (a rail platform in a hub), never an average.
+   * `p` lists where its stops are when they are more than one dot (the first is `la`/`lo`); `pr` is how many
+   * of those, from the start, are rail platforms, when the rest are bus stops of the same hub.
+   */
+  stations: { i: number; n: string; la: number; lo: number; m: number; r: number[]; p?: [number, number][]; pr?: number }[];
 }

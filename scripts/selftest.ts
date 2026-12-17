@@ -6,6 +6,7 @@ import { localToMs, toLocal } from "../lib/time";
 import { inPolygon } from "../lib/geo";
 import { ringsFrom, tripZones, zoneIndex } from "../lib/zones";
 import fs from "node:fs";
+import type { NetworkJson } from "../lib/format";
 
 const tt = timetable();
 // The sample feed says "Lyngby", the real one "Lyngby St.".
@@ -62,6 +63,21 @@ const g0 = patternGeo(tt, v0.pattern);
 const p0 = positionAt(v0, g0, t8)!, pd = positionAt({ ...v0, rt: { delay: 180, live: true, at: Date.now(), source: "mock" } }, g0, t8)!;
 check(p0.lon !== pd.lon || p0.lat !== pd.lat, "a 3-minute delay moves the vehicle back along its route");
 check(pd.nextTime - p0.nextTime === 180e3 || pd.next !== p0.next, "delay shifts the expected arrival at the next stop");
+// Stop positions: a station sits on one of its own stops, never on their average (which put
+// Lundtofteparken (Helsingørmotorvejen) on the motorway between its two stops), and the map gets a dot
+// within 15 m of every stop.
+{
+  const S = tt.j.stations, P = tt.j.stops;
+  const metres = (a: number, o: number, b: number, q: number) => Math.hypot((b - a) * 111320, (q - o) * 111320 * Math.cos((a * Math.PI) / 180));
+  const off = S.id.map((_, k) => k).filter((k) => !S.stops[k].some((i) => P.lat[i] === S.lat[k] && P.lon[i] === S.lon[k]));
+  check(!off.length, `every station sits on one of its own stops (${off.length} don't${off.length ? `, e.g. ${S.name[off[0]]}` : ""})`);
+  const netFile = "public/data/network.json";
+  if (fs.existsSync(netFile)) {
+    const net: NetworkJson = JSON.parse(fs.readFileSync(netFile, "utf8"));
+    const missed = net.stations.filter((s) => S.stops[s.i].some((i) => !(s.p ?? [[s.la, s.lo]]).some(([la, lo]) => metres(la, lo, P.lat[i], P.lon[i]) < 16)));
+    check(!missed.length, `the map has a dot within 15 m of every stop (${missed.length} stations miss one${missed.length ? `, e.g. ${missed[0].n}` : ""})`);
+  }
+}
 // Fare zones (public/data/zones.geojson, from scripts/build-zones.ts; skipped when the download wasn't possible).
 const zonesFile = "public/data/zones.geojson";
 if (fs.existsSync(zonesFile)) {
