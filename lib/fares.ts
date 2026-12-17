@@ -56,5 +56,5 @@ function holidays(y: number): Set<string> {
   return new Set([`${y}0101`, ...fromEaster, `${y}1225`, `${y}1226`]);
 }
 
-/** "24 kr", "17,60 kr". */
-export const kr = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(2).replace(".", ",")} kr`;
+/** "24 kr", "17,60 kr", with a no-break space so the amount and "kr" never wrap apart. */
+export const kr = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(2).replace(".", ",")}\u00a0kr`;

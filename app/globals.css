@@ -87,7 +87,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .sum .zrow b{color:var(--text);font-weight:700}
 .sum .zrow .ii svg{color:var(--accent)}
 .sum .zrow .zrk{flex-basis:100%;font-size:13px}
-.sum .zrow .zoff{color:var(--ok);font-weight:600}
+.sum .zrow .zoff{color:var(--ok);font-weight:600;white-space:nowrap}
 .jc .r3 .fare svg{color:var(--accent)}
 .tl{padding:8px 16px 10px;margin-top:12px}
 .st{display:grid;grid-template-columns:52px 22px 1fr;align-items:start;min-height:28px}

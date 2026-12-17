@@ -637,7 +637,7 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
               <span className="zrk">
                 Billet <b>{kr(tf!.fare.single)}</b> · Rejsekort <b>{kr(tf!.fare.rejsekort)}</b>
                 {tz.rejsekort !== tz.ticket && ` (${tz.rejsekort} zoner)`}
-                {tf!.fare.offPeak && <span className="zoff"> −20 % uden for myldretid</span>}
+                {tf!.fare.offPeak && <> <span className="zoff">−20 % uden for myldretid</span></>}
               </span>
             </div>
           )}
