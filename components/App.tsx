@@ -634,10 +634,9 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
             <div className="zrow">
               <span className="ii"><Icon name="zones" /><b>{tz.ticket} zoner</b></span>
               <span className="zpath">Zone {tz.zones.join(" › ")}</span>
-              <span className="zrk">
+              <span className="zrk" title={`Rejsekort: ${tz.rejsekort} zoner${tf!.fare.offPeak ? ", 20 % rabat uden for myldretid" : ""}`}>
                 Billet <b>{kr(tf!.fare.single)}</b> · Rejsekort <b>{kr(tf!.fare.rejsekort)}</b>
-                {tz.rejsekort !== tz.ticket && ` (${tz.rejsekort} zoner)`}
-                {tf!.fare.offPeak && <> <span className="zoff">−20 % uden for myldretid</span></>}
+                {tf!.fare.offPeak && <> <span className="zoff">−20 %</span></>}
               </span>
             </div>
           )}
