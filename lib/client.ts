@@ -1,6 +1,7 @@
 "use client";
 import type { NetworkJson } from "./format";
 import type { Departure, Itinerary, PatternGeo, Realtime, RouteRef, TransitLeg, VehicleTrip } from "./types";
+import type { ZonesJson } from "./zones";
 
 export type Station = NetworkJson["stations"][number];
 
@@ -33,6 +34,10 @@ export async function placeName(ll: [number, number]): Promise<string | null> {
 
 let netPromise: Promise<NetworkJson> | null = null;
 export const loadNetwork = (): Promise<NetworkJson> => (netPromise ??= fetch("/data/network.json").then((r) => { if (!r.ok) { netPromise = null; throw new Error("network.json missing"); } return r.json() as Promise<NetworkJson>; }));
+
+let zonesPromise: Promise<ZonesJson> | null = null;
+/** DOT's fare zones, baked in by scripts/build-zones.ts. Loaded the first time the zone view is turned on. */
+export const loadZones = (): Promise<ZonesJson> => (zonesPromise ??= fetch("/data/zones.geojson").then((r) => { if (!r.ok) { zonesPromise = null; throw new Error("zones.geojson missing"); } return r.json(); }).catch((e) => { zonesPromise = null; throw e; }));
 
 export const api = {
   plan: (from: Place, to: Place, time: string | null, arriveBy: boolean) =>

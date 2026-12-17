@@ -83,6 +83,10 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .sum{padding:18px 18px 16px}
 .sum .big{font-size:30px;font-weight:800;letter-spacing:-.03em}
 .sum .meta{color:var(--muted);font-size:14px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sum .zrow{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.sum .zrow b{color:var(--text);font-weight:700}
+.sum .zrow .ii svg{color:var(--accent)}
+.sum .zrow .zrk{flex-basis:100%;font-size:13px}
 .tl{padding:8px 16px 10px;margin-top:12px}
 .st{display:grid;grid-template-columns:52px 22px 1fr;align-items:start;min-height:28px}
 .st .tm{font-weight:700;font-size:15px;padding-top:12px}
@@ -187,6 +191,11 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .map.skeleton{height:260px}
 .mapbox{position:absolute;inset:0}
 .map .hint{position:absolute;left:10px;bottom:30px;font-size:12px;font-weight:600;background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(8px);padding:7px 11px;border-radius:10px;color:var(--muted);pointer-events:none}
+.map .zbtn{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:6px;height:34px;padding:0 12px 0 9px;border-radius:11px;background:var(--card);color:var(--text);box-shadow:var(--shadow);font-size:13px;font-weight:700}
+.map .zbtn .icn svg{width:17px;height:17px;color:var(--muted)}
+.map .zbtn.on{background:var(--accent);color:#fff}
+.map .zbtn.on .icn svg{color:#fff}
+.map .hint.ztop{top:52px;bottom:auto}
 .map-err{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;font-size:14px;color:var(--muted);background:var(--card)}
 .mapboxgl-ctrl-group{border-radius:11px!important;box-shadow:var(--shadow)!important}
 .vpop .mapboxgl-popup-content{border-radius:16px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.18);background:var(--card);color:var(--text);font-family:Inter,system-ui,sans-serif}

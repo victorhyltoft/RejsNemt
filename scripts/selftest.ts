@@ -3,6 +3,9 @@ import { plan } from "../lib/raptor";
 import { departures, patternGeo, vehicles } from "../lib/schedule";
 import { positionAt } from "../lib/vehicle-position";
 import { localToMs, toLocal } from "../lib/time";
+import { inPolygon } from "../lib/geo";
+import { ringsFrom, tripZones, zoneIndex } from "../lib/zones";
+import fs from "node:fs";
 
 const tt = timetable();
 // The sample feed says "Lyngby", the real one "Lyngby St.".
@@ -59,4 +62,33 @@ const g0 = patternGeo(tt, v0.pattern);
 const p0 = positionAt(v0, g0, t8)!, pd = positionAt({ ...v0, rt: { delay: 180, live: true, at: Date.now(), source: "mock" } }, g0, t8)!;
 check(p0.lon !== pd.lon || p0.lat !== pd.lat, "a 3-minute delay moves the vehicle back along its route");
 check(pd.nextTime - p0.nextTime === 180e3 || pd.next !== p0.next, "delay shifts the expected arrival at the next stop");
+// Fare zones (public/data/zones.geojson, from scripts/build-zones.ts; skipped when the download wasn't possible).
+const zonesFile = "public/data/zones.geojson";
+if (fs.existsSync(zonesFile)) {
+  type Ring = [number, number][];
+  const feats: any[] = JSON.parse(fs.readFileSync(zonesFile, "utf8")).features;
+  const areas = feats.filter((f) => f.geometry.type !== "Point");
+  const labels = feats.filter((f) => f.geometry.type === "Point");
+  const parts = (f: any): Ring[][] => (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates);
+  const zoneAt = (la: number, lo: number) => areas.find((f) => parts(f).some((p) => inPolygon(lo, la, p)))?.properties.z;
+  check(areas.length > 100 && areas.every((f) => f.properties.z && Array.isArray(f.properties.nb)), `${areas.length} fare zones, each with a number and its neighbours`);
+  check(labels.length === areas.length && labels.every((l) => zoneAt(l.geometry.coordinates[1], l.geometry.coordinates[0]) === l.properties.z), "every zone label lies inside its own zone");
+  const nb = new Map<string, string[]>(areas.map((f) => [f.properties.z, f.properties.nb]));
+  check([...nb].every(([a, l]) => l.every((b) => nb.get(b)?.includes(a))), "zone neighbours are mutual");
+  const ix = zoneIndex({ type: "FeatureCollection", features: feats });
+  check(ringsFrom(ix, "1").get("4") === 2, `zone 4 (airport) is two rings from zone 1 (${ringsFrom(ix, "1").get("4")})`);
+  const at = (n: string) => { const i = st(n); return i >= 0 ? zoneAt(tt.j.stations.lat[i], tt.j.stations.lon[i]) : undefined; };
+  check(at("København H") === "1", `København H is in zone 1, "København, City" (${at("København H")})`);
+  const cph = ["Københavns Lufthavn", "CPH Lufthavn"].find((n) => st(n) >= 0);
+  if (cph) check(at(cph) === "4", `${cph} is in zone 4, "Lufthavnen, Tårnby og Dragør" (${at(cph)})`);
+  // A trip's zones and price: city centre to the airport is the well-known 3-zone fare; within zone 1 it's the 2-zone minimum.
+  const rides = (it: (typeof r)[number]) => it.legs.filter((l) => l.type === "transit") as { shape: [number, number][] }[];
+  if (cph) {
+    const air = plan(tt, { from: st("Nørreport"), to: st(cph), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
+    check(air.length > 0 && air.every((z) => z?.ticket === 3 && z.start === "1" && z.end === "4"), `Nørreport → ${cph} costs 3 zones (${air.map((z) => `${z?.zones.join(">")}=${z?.ticket}`).join(", ")})`);
+  }
+  const city = plan(tt, { from: st("Nørreport"), to: st("Kongens Nytorv"), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
+  check(city.length > 0 && city.every((z) => z?.ticket === 2 && z.zones.join() === "1"), `Nørreport → Kongens Nytorv stays in zone 1 and costs the 2-zone minimum (${city.map((z) => z?.ticket).join(", ")})`);
+}
+
 process.exit(fail ? 1 : 0);

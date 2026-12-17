@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "tsx scripts/build-gtfs.ts --if-missing",
+    "predev": "tsx scripts/build-gtfs.ts --if-missing && tsx scripts/build-zones.ts --if-missing",
     "dev": "next dev",
-    "prebuild": "tsx scripts/build-gtfs.ts --if-missing",
+    "prebuild": "tsx scripts/build-gtfs.ts --if-missing && tsx scripts/build-zones.ts --if-missing",
     "build": "next build",
     "start": "next start",
     "gtfs": "tsx scripts/build-gtfs.ts",
+    "zones": "tsx scripts/build-zones.ts",
     "gtfs:sample": "tsx scripts/make-sample-gtfs.ts && tsx scripts/build-gtfs.ts --file fixtures/sample-gtfs.zip",
     "test": "tsx scripts/selftest.ts",
     "typecheck": "tsc --noEmit"
@@ -28,6 +29,7 @@
     "@types/react-dom": "^19.0.0",
     "@types/yauzl": "^2.10.3",
     "fflate": "^0.8.2",
+    "polylabel": "^2.1.0",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }
