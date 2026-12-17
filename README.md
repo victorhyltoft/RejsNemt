@@ -5,7 +5,7 @@ A personal journey planner for Zealand. It's a web app you add to your phone's h
 - **Route planning** runs on Rejseplanen's public GTFS timetable using our own planner (RAPTOR), so searches don't use API calls.
 - **Live delays** come from Rejseplanen API 2.0, only for trips you're looking at, and are cached for 30 seconds.
 - **Live map** (Mapbox) shows buses and trains moving along their routes. Each position is *estimated* from the timetable plus the latest known delay, the same way Google Maps does it for most operators.
-- **Fare zones**: the **Zoner** button on every map shows DOT's fare zones east of Storebælt, with each zone's number (and name when zoomed in). The app remembers whether it's on.
+- **Fare zones**: the **Zoner** button on every map shows DOT's fare zones east of Storebælt, with each zone's number (and name when zoomed in). The app remembers whether it's on. A trip shows how many zones it costs and which zones it passes through, highlighted on its map.
 
 ## Deploy to Vercel (free Hobby plan)
 
@@ -57,7 +57,13 @@ A daily safety cap (`RT_DAILY_LIMIT`, default 1500 calls) keeps you inside the f
 
 ## Fare zones
 
-`scripts/build-zones.ts` downloads the 211 DOT zones from Movia's public ArcGIS layer (`Hosted/Takstzoner`), keeps the ones valid today, simplifies them and writes `public/data/zones.geojson` (about 0.25 MB). The map loads that file the first time someone turns the zone view on. Neighbouring zones get different tints. If the download fails, the build still succeeds: it keeps the previous file if there is one, and otherwise the map says the zone map couldn't be loaded. Set `ZONES_URL` to use another source, or run `tsx scripts/build-zones.ts --file zones.geojson` with a local file.
+`scripts/build-zones.ts` downloads the 211 DOT zones from Movia's public ArcGIS layer (`Hosted/Takstzoner`), keeps the ones valid today, simplifies them and writes `public/data/zones.geojson` (about 0.25 MB). Each zone also lists its neighbours, for DOT's ring pricing. The map loads that file the first time someone turns the zone view on. If the download fails, the build still succeeds: it keeps the previous file if there is one, and otherwise the map says the zone map couldn't be loaded. Set `ZONES_URL` to use another source, or run `tsx scripts/build-zones.ts --file zones.geojson` with a local file.
+
+A trip's zone price (`lib/zones.ts`) follows DOT's rules:
+- **Single and app tickets:** priced by the farthest ring around the start zone that the route reaches, including zones it only passes through. Never fewer than 2 zones.
+- **Rejsekort:** priced by the ring distance from the check-in zone to the check-out zone.
+
+Only rides count, not walks. Where a route crosses water between zones (bridges, ferries), that crossing counts as one step. These are estimates. A stop on a zone border can count as either zone, which is handled by ignoring the first and last 150 m of each ride. Journeys of 9 or more zones use separate DOT rules that aren't modelled.
 
 ## Coverage
 

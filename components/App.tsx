@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NetworkJson } from "@/lib/format";
 import type { Departure, Itinerary, Realtime, TransitLeg } from "@/lib/types";
 import { MODE_LABEL, type Mode } from "@/lib/modes";
-import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, rtStatus, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
+import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, loadZones, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, rtStatus, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
 import { RtIcon } from "./RtIcon";
 import { Icon, modeIcon } from "./Icons";
 import { LineBadge } from "./LineBadge";
 import { LegAlternatives, type AltOption } from "./LegAlternatives";
 import type { LineQuery } from "./LineSheet";
+import { tripZones, zoneIndex, type ZoneIndex } from "@/lib/zones";
 
 const LineSheet = dynamic(() => import("./LineSheet"), { ssr: false });
 
@@ -30,6 +31,17 @@ const POPULAR = ["København H", "Nørreport", "Lyngby", "DTU", "Kongens Nytorv"
 function greet() {
   const h = new Date().getHours();
   return h < 5 ? "God nat" : h < 10 ? "God morgen" : h < 12 ? "God formiddag" : h < 18 ? "God eftermiddag" : "God aften";
+}
+
+/** DOT's fare zones, for a trip's zone count. Null until loaded, or if the zones file is missing. */
+function useZoneIndex() {
+  const [ix, setIx] = useState<ZoneIndex | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadZones().then((fc) => live && setIx(zoneIndex(fc))).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return ix;
 }
 
 function useNow(ms = 15000) {
@@ -579,6 +591,8 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
     }
   };
   const now = useNow();
+  const zix = useZoneIndex();
+  const tz = useMemo(() => (zix && p.it ? tripZones(zix, p.it.legs.filter((l): l is TransitLeg => l.type === "transit")) : null), [zix, p.it]);
   const it = p.it;
   if (!it) return null;
   const tr = it.transfers;
@@ -597,9 +611,16 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
             <span className="ii"><Icon name="swap" />{tr ? `${tr} skift` : "Direkte"}</span>
             {(() => { const f = it.legs.find((l): l is TransitLeg => l.type === "transit"); const u = until(it.dep + (f ? legDelay(f, p.rt) : 0) * 1000, now); return u ? <>·<span className="soon">{u}</span></> : null; })()}
           </div>
+          {tz && (
+            <div className="zrow">
+              <span className="ii"><Icon name="zones" /><b>{tz.ticket} zoner</b></span>
+              <span className="zpath">Zone {tz.zones.join(" › ")}</span>
+              {tz.rejsekort !== tz.ticket && <span className="zrk">Rejsekort: {tz.rejsekort} zoner</span>}
+            </div>
+          )}
         </div>
         <div style={{ marginTop: 12 }}>
-          <LiveMap network={p.net} theme={p.theme} height="260px" mode="journey" itinerary={it} rt={p.rt} />
+          <LiveMap network={p.net} theme={p.theme} height="260px" mode="journey" itinerary={it} rt={p.rt} tripZones={tz?.zones} />
         </div>
         <div className="card tl">
           {legs.map((l, k) => {

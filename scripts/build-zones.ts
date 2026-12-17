@@ -6,7 +6,7 @@ import { simplify } from "../lib/geo";
 /**
  * Fetches DOT's fare zones east of Storebælt from Movia's public ArcGIS layer and writes
  * public/data/zones.geojson for the map's zone view: one (Multi)Polygon per zone carrying its number,
- * name and a colour index that differs from every neighbour's, plus one label point per zone. Zones whose
+ * name and its neighbouring zones (for DOT's ring pricing), plus one label point per zone. Zones whose
  * validity dates (existsfrom/existsupto, yyyymmdd) don't cover today are left out.
  *
  *   tsx scripts/build-zones.ts               # download and rebuild
@@ -25,7 +25,6 @@ const MAX_AGE_DAYS = 30;
 const TOLERANCE = 0.00008;
 /** Zones sharing vertices in at least this many ~40 m cells are neighbours. */
 const MIN_SHARED_CELLS = 2;
-const COLORS = 5;
 
 type Ring = [number, number][];
 type Poly = Ring[];
@@ -123,19 +122,6 @@ function neighbours(zones: { z: string; parts: Poly[] }[]) {
   return adj;
 }
 
-/** Greedy colouring, busiest zones first, so no two neighbours get the same tint. */
-function colour(adj: Set<number>[]) {
-  const c = new Array<number>(adj.length).fill(-1);
-  const order = adj.map((_, i) => i).sort((a, b) => adj[b].size - adj[a].size);
-  for (const i of order) {
-    const used = new Set([...adj[i]].map((j) => c[j]));
-    let k = 0;
-    while (used.has(k)) k++;
-    c[i] = k % COLORS;
-  }
-  return c;
-}
-
 async function main() {
   if (args.includes("--if-missing") && fs.existsSync(OUT)) {
     const age = (Date.now() - fs.statSync(OUT).mtimeMs) / 864e5;
@@ -178,20 +164,22 @@ async function main() {
   }
 
   const zones = [...byZone.values()].sort((a, b) => a.z.localeCompare(b.z, "da", { numeric: true }));
-  const colors = colour(neighbours(zones));
+  const adj = neighbours(zones);
   const areas: Feature[] = [];
   const labels: Feature[] = [];
   zones.forEach((zn, i) => {
     const parts = zn.parts.map(simplifyPoly).filter((p): p is Poly => !!p);
     if (!parts.length) return;
     const props = { z: zn.z, n: zn.n, s: zn.s };
-    areas.push({ type: "Feature", properties: { ...props, c: colors[i] }, geometry: parts.length === 1 ? { type: "Polygon", coordinates: parts[0] } : { type: "MultiPolygon", coordinates: parts } });
+    const nb = [...adj[i]].map((j) => zones[j].z).sort((a, b) => a.localeCompare(b, "da", { numeric: true }));
+    areas.push({ type: "Feature", properties: { ...props, nb }, geometry: parts.length === 1 ? { type: "Polygon", coordinates: parts[0] } : { type: "MultiPolygon", coordinates: parts } });
     labels.push({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: labelPoint(parts) } });
   });
 
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify({ type: "FeatureCollection", source, generatedAt: new Date().toISOString(), features: [...areas, ...labels] }));
-  console.log(`Wrote ${areas.length} fare zones (${(fs.statSync(OUT).size / 1e6).toFixed(2)} MB), ${Math.max(...colors) + 1} tints`);
+  const lonely = zones.filter((_, i) => !adj[i].size).map((z) => z.z);
+  console.log(`Wrote ${areas.length} fare zones (${(fs.statSync(OUT).size / 1e6).toFixed(2)} MB)${lonely.length ? `; without a land neighbour: ${lonely.join(", ")}` : ""}`);
 }
 
 main().catch((e) => {

@@ -4,6 +4,7 @@ import { departures, patternGeo, vehicles } from "../lib/schedule";
 import { positionAt } from "../lib/vehicle-position";
 import { localToMs, toLocal } from "../lib/time";
 import { inPolygon } from "../lib/geo";
+import { ringsFrom, tripZones, zoneIndex } from "../lib/zones";
 import fs from "node:fs";
 
 const tt = timetable();
@@ -70,22 +71,24 @@ if (fs.existsSync(zonesFile)) {
   const labels = feats.filter((f) => f.geometry.type === "Point");
   const parts = (f: any): Ring[][] => (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates);
   const zoneAt = (la: number, lo: number) => areas.find((f) => parts(f).some((p) => inPolygon(lo, la, p)))?.properties.z;
-  check(areas.length > 100 && areas.every((f) => f.properties.z && f.properties.c >= 0), `${areas.length} fare zones, each with a number and a tint`);
+  check(areas.length > 100 && areas.every((f) => f.properties.z && Array.isArray(f.properties.nb)), `${areas.length} fare zones, each with a number and its neighbours`);
   check(labels.length === areas.length && labels.every((l) => zoneAt(l.geometry.coordinates[1], l.geometry.coordinates[0]) === l.properties.z), "every zone label lies inside its own zone");
-  // Neighbours: at least 3 vertices within ~30 m of the other zone's vertices.
-  const verts = areas.map((f) => parts(f).flat(2) as unknown as Ring);
-  let clash = 0;
-  for (let a = 0; a < areas.length; a++) for (let b = a + 1; b < areas.length; b++) {
-    if (areas[a].properties.c !== areas[b].properties.c) continue;
-    let near = 0;
-    for (const [x, y] of verts[a]) if (verts[b].some(([u, v]) => Math.abs(u - x) < 0.0005 && Math.abs(v - y) < 0.0003) && ++near >= 3) break;
-    if (near >= 3) clash++;
-  }
-  check(clash === 0, `neighbouring zones have different tints (${clash} clashes)`);
+  const nb = new Map<string, string[]>(areas.map((f) => [f.properties.z, f.properties.nb]));
+  check([...nb].every(([a, l]) => l.every((b) => nb.get(b)?.includes(a))), "zone neighbours are mutual");
+  const ix = zoneIndex({ type: "FeatureCollection", features: feats });
+  check(ringsFrom(ix, "1").get("4") === 2, `zone 4 (airport) is two rings from zone 1 (${ringsFrom(ix, "1").get("4")})`);
   const at = (n: string) => { const i = st(n); return i >= 0 ? zoneAt(tt.j.stations.lat[i], tt.j.stations.lon[i]) : undefined; };
   check(at("København H") === "1", `København H is in zone 1, "København, City" (${at("København H")})`);
   const cph = ["Københavns Lufthavn", "CPH Lufthavn"].find((n) => st(n) >= 0);
   if (cph) check(at(cph) === "4", `${cph} is in zone 4, "Lufthavnen, Tårnby og Dragør" (${at(cph)})`);
+  // A trip's zones and price: city centre to the airport is the well-known 3-zone fare; within zone 1 it's the 2-zone minimum.
+  const rides = (it: (typeof r)[number]) => it.legs.filter((l) => l.type === "transit") as { shape: [number, number][] }[];
+  if (cph) {
+    const air = plan(tt, { from: st("Nørreport"), to: st(cph), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
+    check(air.length > 0 && air.every((z) => z?.ticket === 3 && z.start === "1" && z.end === "4"), `Nørreport → ${cph} costs 3 zones (${air.map((z) => `${z?.zones.join(">")}=${z?.ticket}`).join(", ")})`);
+  }
+  const city = plan(tt, { from: st("Nørreport"), to: st("Kongens Nytorv"), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
+  check(city.length > 0 && city.every((z) => z?.ticket === 2 && z.zones.join() === "1"), `Nørreport → Kongens Nytorv stays in zone 1 and costs the 2-zone minimum (${city.map((z) => z?.ticket).join(", ")})`);
 }
 
 process.exit(fail ? 1 : 0);

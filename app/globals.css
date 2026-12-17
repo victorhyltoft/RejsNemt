@@ -83,6 +83,10 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .sum{padding:18px 18px 16px}
 .sum .big{font-size:30px;font-weight:800;letter-spacing:-.03em}
 .sum .meta{color:var(--muted);font-size:14px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sum .zrow{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.sum .zrow b{color:var(--text);font-weight:700}
+.sum .zrow .ii svg{color:var(--accent)}
+.sum .zrow .zrk{flex-basis:100%;font-size:13px}
 .tl{padding:8px 16px 10px;margin-top:12px}
 .st{display:grid;grid-template-columns:52px 22px 1fr;align-items:start;min-height:28px}
 .st .tm{font-weight:700;font-size:15px;padding-top:12px}

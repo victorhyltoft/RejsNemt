@@ -12,9 +12,9 @@ import { Icon } from "./Icons";
 const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 const EMPTY = { type: "FeatureCollection" as const, features: [] as any[] };
 const VEHICLE_MIN_ZOOM = 12.5;
-const ZONE_LAYERS = ["zones-fill", "zones-line", "zones-label"];
-/** Neighbouring zones get different tints (the colour index `c` comes from scripts/build-zones.ts). */
-const ZONE_TINTS = ["#7B61FF", "#2F80ED", "#12A594", "#F2994A", "#E5488A"];
+const ZONE_LAYERS = ["zones-fill", "zones-line", "zones-trip", "zones-label"];
+const ZONE_POLYS: any = ["!=", ["geometry-type"], "Point"];
+const ZONE_POINTS: any = ["==", ["geometry-type"], "Point"];
 
 export interface LiveMapProps {
   network: NetworkJson;
@@ -31,6 +31,8 @@ export interface LiveMapProps {
   focus?: [number, number] | null;
   /** Where to open the map when there is no focus, e.g. the last known position. */
   start?: [number, number] | null;
+  /** Fare zones the journey passes through, highlighted when the zone view is on. */
+  tripZones?: string[] | null;
   /** Find the user on open, if they have allowed location before. */
   autoLocate?: boolean;
   selectedStation?: number | null;
@@ -84,6 +86,7 @@ export default function LiveMap(p: LiveMapProps) {
     let tick: ReturnType<typeof setInterval> | undefined;
     let refresh: ReturnType<typeof setInterval> | undefined;
     let deb: ReturnType<typeof setTimeout> | undefined;
+    let zoneBase: { fill: any; trip: number; rest: number } = { fill: 0.1, trip: 0.26, rest: 0.04 };
 
     (async () => {
       const mapboxgl = (await import("mapbox-gl")).default;
@@ -123,13 +126,19 @@ export default function LiveMap(p: LiveMapProps) {
         const dark = props.current.theme === "dark";
         const halo = dark ? "#151821" : "#ffffff";
         const ink = dark ? "#F2F4F7" : "#0E1116";
-        // Fare zones: tint and borders under the base map's labels; numbers further up, over our lines and station dots.
-        const zoneInk = dark ? "#A5B4FC" : "#4338CA";
-        const polys: any = ["!=", ["geometry-type"], "Point"];
+        // Fare zones: one faint blue with dark blue borders, so the map underneath stays readable. Tint and
+        // borders go under the base map's labels; numbers further up, over our lines and station dots.
+        const zoneBlue = dark ? "#7C9BFF" : "#2F5BD3";
+        const zoneInk = dark ? "#B4C6FF" : "#1E3A8A";
+        const zoneFill = dark ? 0.12 : 0.1;
+        const polys = ZONE_POLYS;
         const baseLabels = map.getStyle()?.layers?.find((l) => l.type === "symbol")?.id;
         map.addSource("zones", { type: "geojson", data: EMPTY, attribution: "Takstzoner: Movia/DOT" });
-        map.addLayer({ id: "zones-fill", type: "fill", source: "zones", filter: polys, layout: { visibility: "none" }, paint: { "fill-color": ["match", ["get", "c"], 0, ZONE_TINTS[0], 1, ZONE_TINTS[1], 2, ZONE_TINTS[2], 3, ZONE_TINTS[3], ZONE_TINTS[4]], "fill-opacity": dark ? 0.16 : 0.12 } }, baseLabels);
-        map.addLayer({ id: "zones-line", type: "line", source: "zones", filter: polys, layout: { visibility: "none", "line-join": "round" }, paint: { "line-color": zoneInk, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 12, 1.4, 15, 2.4], "line-opacity": 0.6 } }, baseLabels);
+        map.addLayer({ id: "zones-fill", type: "fill", source: "zones", filter: polys, layout: { visibility: "none" }, paint: { "fill-color": zoneBlue, "fill-opacity": zoneFill } }, baseLabels);
+        map.addLayer({ id: "zones-line", type: "line", source: "zones", filter: polys, layout: { visibility: "none", "line-join": "round" }, paint: { "line-color": zoneInk, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.7, 12, 1.4, 15, 2.2], "line-opacity": 0.75 } }, baseLabels);
+        // A journey's own zones: drawn bolder, see drawTripZones.
+        map.addLayer({ id: "zones-trip", type: "line", source: "zones", filter: ["==", ["get", "z"], ""], layout: { visibility: "none", "line-join": "round" }, paint: { "line-color": zoneInk, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.8, 12, 2.8, 15, 3.8] } }, baseLabels);
+        zoneBase = { fill: zoneFill, trip: dark ? 0.3 : 0.26, rest: dark ? 0.06 : 0.04 };
         if (props.current.mode === "explore") {
           map.addSource("lines", { type: "geojson", data: "/data/lines.geojson" });
           map.addLayer({ id: "lines", type: "line", source: "lines", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "c"], "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1.5, 14, 4], "line-opacity": 0.75 } });
@@ -158,7 +167,7 @@ export default function LiveMap(p: LiveMapProps) {
           id: "zones-label",
           type: "symbol",
           source: "zones",
-          filter: ["==", ["geometry-type"], "Point"],
+          filter: ZONE_POINTS,
           layout: {
             visibility: "none",
             // The number alone when zoomed out, with the zone's short name ("København/City") once there is room.
@@ -195,7 +204,18 @@ export default function LiveMap(p: LiveMapProps) {
         drawJourney();
         drawLine();
         drawSelected();
+        drawTripZones();
         showZones();
+      };
+
+      /** On a journey, fill its zones and fade the rest; elsewhere every zone looks the same. */
+      const drawTripZones = () => {
+        if (!map.getLayer("zones-fill")) return;
+        const tz = props.current.mode === "journey" ? props.current.tripZones ?? [] : [];
+        const inTrip: any = ["in", ["get", "z"], ["literal", tz]];
+        map.setPaintProperty("zones-fill", "fill-opacity", tz.length ? ["case", inTrip, zoneBase.trip, zoneBase.rest] : zoneBase.fill);
+        map.setFilter("zones-trip", tz.length ? ["all", ZONE_POLYS, inTrip] : ["==", ["get", "z"], ""]);
+        map.setFilter("zones-label", tz.length ? ["all", ZONE_POINTS, inTrip] : ZONE_POINTS);
       };
 
       const showZones = async () => {
@@ -421,7 +441,7 @@ export default function LiveMap(p: LiveMapProps) {
         if (!b) return;
         props.current.onLine?.({ pattern: +b.dataset.line!, tripId: b.dataset.trip!, date: b.dataset.date! });
       });
-      (map as any)._afsted = { drawPins, drawJourney, drawLine, fitLine, loadLine, render, showZones, vehicles };
+      (map as any)._afsted = { drawPins, drawJourney, drawLine, drawTripZones, fitLine, loadLine, render, showZones, vehicles };
     })();
 
     return () => {
@@ -459,6 +479,11 @@ export default function LiveMap(p: LiveMapProps) {
     const a = mapRef.current && (mapRef.current as any)._afsted;
     a?.showZones();
   }, [zones]);
+
+  useEffect(() => {
+    const a = mapRef.current && (mapRef.current as any)._afsted;
+    a?.drawTripZones();
+  }, [p.tripZones?.join()]);
 
   useEffect(() => {
     if (!zoneErr) return;
