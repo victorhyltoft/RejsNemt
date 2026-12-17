@@ -86,8 +86,9 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .sum .zrow{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
 .sum .zrow b{color:var(--text);font-weight:700}
 .sum .zrow .ii svg{color:var(--accent)}
-.sum .zrow .zrk{flex-basis:100%;font-size:13px}
-.sum .zrow .zoff{color:var(--ok);font-weight:600}
+.sum .zrow .zpath{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sum .zrow .zrk{flex-basis:100%;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sum .zrow .zoff{color:var(--ok);font-weight:600;white-space:nowrap}
 .jc .r3 .fare svg{color:var(--accent)}
 .tl{padding:8px 16px 10px;margin-top:12px}
 .st{display:grid;grid-template-columns:52px 22px 1fr;align-items:start;min-height:28px}
