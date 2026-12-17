@@ -23,8 +23,14 @@ function pointAt(g: PatternGeo, d: number) {
   return { lon: coords[lo][0] + (coords[hi][0] - coords[lo][0]) * u, lat: coords[lo][1] + (coords[hi][1] - coords[lo][1]) * u, i: lo };
 }
 
+/** Bearing of the shape at segment i, in degrees from north. Repeated shape points are skipped (a zero-length
+ * segment would point north); at the very end it looks back instead. */
 function bearingOf(g: PatternGeo, i: number) {
-  const a = g.coords[Math.min(i, g.coords.length - 2)], b = g.coords[Math.min(i + 1, g.coords.length - 1)];
+  const c = g.coords, n = c.length;
+  let ai = Math.max(0, Math.min(i, n - 2)), bi = ai + 1;
+  while (bi < n - 1 && c[bi][0] === c[ai][0] && c[bi][1] === c[ai][1]) bi++;
+  while (ai > 0 && c[bi][0] === c[ai][0] && c[bi][1] === c[ai][1]) ai--;
+  const a = c[ai], b = c[bi];
   const r = Math.PI / 180;
   const y = Math.sin((b[0] - a[0]) * r) * Math.cos(b[1] * r);
   const x = Math.cos(a[1] * r) * Math.sin(b[1] * r) - Math.sin(a[1] * r) * Math.cos(b[1] * r) * Math.cos((b[0] - a[0]) * r);
