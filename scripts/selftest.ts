@@ -7,6 +7,7 @@ import { inPolygon } from "../lib/geo";
 import { ringsFrom, tripZones, zoneIndex } from "../lib/zones";
 import fs from "node:fs";
 import type { NetworkJson } from "../lib/format";
+import { fareFor } from "../lib/fares";
 
 const tt = timetable();
 // The sample feed says "Lyngby", the real one "Lyngby St.".
@@ -105,6 +106,18 @@ if (fs.existsSync(zonesFile)) {
   }
   const city = plan(tt, { from: st("Nørreport"), to: st("Kongens Nytorv"), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
   check(city.length > 0 && city.every((z) => z?.ticket === 2 && z.zones.join() === "1"), `Nørreport → Kongens Nytorv stays in zone 1 and costs the 2-zone minimum (${city.map((z) => z?.ticket).join(", ")})`);
+}
+
+// Fares (lib/fares.ts): DOT's 2026 adult prices and Rejsekort's 20 % off-peak discount.
+{
+  const f = (z: number, ymd: string, h: number) => fareFor(z, z, localToMs(ymd, h * 3600));
+  const wed = f(3, "20261216", 8);
+  check(wed.single === 30 && wed.rejsekort === 28 && !wed.offPeak, `3 zones on a weekday morning: ticket 30 kr, Rejsekort 28 kr (${wed.single}, ${wed.rejsekort})`);
+  const noon = f(2, "20261216", 12);
+  check(noon.offPeak && noon.rejsekort === 17.6, `Rejsekort is 20 % off at midday: 2 zones 17,60 kr (${noon.rejsekort})`);
+  check(f(2, "20261219", 8).offPeak && f(2, "20261216", 6.9).offPeak && !f(2, "20261216", 7.5).offPeak && !f(2, "20261216", 16).offPeak, "off-peak: Saturdays, and weekdays before 07, not 07:30 or 16:00");
+  check(f(2, "20261225", 8).offPeak && f(2, "20270325", 8).offPeak && f(2, "20270517", 8).offPeak && !f(2, "20270323", 8).offPeak, "public holidays are off-peak (Christmas, Maundy Thursday and Whit Monday 2027)");
+  check(f(1, "20261216", 8).single === 24 && f(40, "20261216", 8).single === 172, "fewer than 2 zones costs 2, more than 30 costs 30");
 }
 
 process.exit(fail ? 1 : 0);

@@ -12,6 +12,35 @@ import { Icon } from "./Icons";
 const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 const EMPTY = { type: "FeatureCollection" as const, features: [] as any[] };
 const VEHICLE_MIN_ZOOM = 12.5;
+/** A tap selects the nearest stop within this many pixels: stop dots are only 3–6 px across. */
+const TAP_PX = 18;
+const ACCENT = "#2F6BFF";
+
+/**
+ * The direction arrow drawn on each vehicle, as a signed distance field (the format Mapbox's text uses), so one
+ * image takes every line's colour through icon-color and gets a halo. It points up; icon-rotate turns it.
+ */
+function arrowSdf() {
+  const size = 40, radius = 8, cutoff = 0.25;
+  const tri: [number, number][] = [[20, 4], [31, 26], [9, 26]];
+  const data = new Uint8Array(size * size * 4);
+  const seg = (px: number, py: number, [ax, ay]: [number, number], [bx, by]: [number, number]) => {
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+  };
+  const side = (px: number, py: number, [ax, ay]: [number, number], [bx, by]: [number, number]) => (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const px = x + 0.5, py = y + 0.5;
+      const d = Math.min(seg(px, py, tri[0], tri[1]), seg(px, py, tri[1], tri[2]), seg(px, py, tri[2], tri[0]));
+      const s = [side(px, py, tri[0], tri[1]), side(px, py, tri[1], tri[2]), side(px, py, tri[2], tri[0])];
+      const inside = s.every((v) => v >= 0) || s.every((v) => v <= 0);
+      data[(y * size + x) * 4 + 3] = Math.max(0, Math.min(255, Math.round(255 - 255 * ((inside ? -d : d) / radius + cutoff))));
+    }
+  }
+  return { width: size, height: size, data };
+}
 const ZONE_LAYERS = ["zones-fill", "zones-line", "zones-trip", "zones-label"];
 const ZONE_POLYS: any = ["!=", ["geometry-type"], "Point"];
 const ZONE_POINTS: any = ["==", ["geometry-type"], "Point"];
@@ -197,6 +226,17 @@ export default function LiveMap(p: LiveMapProps) {
           layout: { "text-field": ["get", "n"], "text-size": 12, "text-offset": [0.8, 0], "text-anchor": "left", "text-font": ["DIN Pro Medium", "Arial Unicode MS Regular"], "text-optional": true },
           paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 },
         });
+        // The station you tapped: a ring round each of its stops and its name, so it's clear which one it was.
+        map.addSource("stsel", { type: "geojson", data: EMPTY });
+        map.addLayer({ id: "stsel", type: "circle", source: "stsel", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 7, 15, 10], "circle-color": halo, "circle-stroke-color": ACCENT, "circle-stroke-width": 3.5 } });
+        map.addLayer({
+          id: "stsel-label",
+          type: "symbol",
+          source: "stsel",
+          filter: ["==", ["get", "a"], 1],
+          layout: { "text-field": ["get", "n"], "text-size": 13.5, "text-offset": [1.1, 0], "text-anchor": "left", "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"], "text-allow-overlap": true, "text-ignore-placement": true },
+          paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 2 },
+        });
         map.addSource("ends", { type: "geojson", data: EMPTY });
         map.addLayer({ id: "ends", type: "circle", source: "ends", paint: { "circle-radius": 7, "circle-color": ["case", ["==", ["get", "k"], "to"], ink, halo], "circle-stroke-color": ["case", ["==", ["get", "k"], "to"], halo, "#2F6BFF"], "circle-stroke-width": 3.5 } });
         map.addSource("pstops", { type: "geojson", data: EMPTY });
@@ -205,6 +245,23 @@ export default function LiveMap(p: LiveMapProps) {
         map.addSource("veh", { type: "geojson", data: EMPTY });
         map.addLayer({ id: "veh-live", type: "circle", source: "veh", filter: ["==", ["get", "live"], 1], paint: { "circle-radius": ["case", ["==", ["get", "sel"], 1], 19, 16.5], "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#0E9F6E", "circle-stroke-width": 2.5, "circle-stroke-opacity": 0.9 } });
         map.addLayer({ id: "veh-shadow", type: "circle", source: "veh", paint: { "circle-radius": 15, "circle-color": "#000", "circle-opacity": 0.12, "circle-blur": 0.6, "circle-translate": [0, 2] } });
+        // Direction of travel: an arrow in the line's colour just outside the dot, turned to the vehicle's bearing.
+        // icon-offset turns with icon-rotate, so "up" is always the direction it is heading.
+        if (!map.hasImage("veh-dir")) map.addImage("veh-dir", arrowSdf(), { sdf: true, pixelRatio: 2 });
+        map.addLayer({
+          id: "veh-dir",
+          type: "symbol",
+          source: "veh",
+          layout: {
+            "icon-image": "veh-dir",
+            "icon-rotate": ["get", "b"],
+            "icon-rotation-alignment": "map",
+            "icon-offset": ["case", ["==", ["get", "sel"], 1], ["literal", [0, -24]], ["literal", [0, -21]]],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+          },
+          paint: { "icon-color": ["get", "c"], "icon-halo-color": halo, "icon-halo-width": 1.5 },
+        });
         map.addLayer({ id: "veh", type: "circle", source: "veh", paint: { "circle-radius": ["case", ["==", ["get", "sel"], 1], 15, 12.5], "circle-color": ["get", "c"], "circle-stroke-color": ["case", ["==", ["get", "late"], 1], "#E5484D", halo], "circle-stroke-width": ["case", ["==", ["get", "late"], 1], 3, 2.5] } });
         map.addLayer({ id: "veh-label", type: "symbol", source: "veh", layout: { "text-field": ["get", "s"], "text-size": ["case", [">", ["length", ["get", "s"]], 3], 8.5, 11], "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"], "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": ["get", "t"] } });
         map.addSource("pins", { type: "geojson", data: EMPTY });
@@ -214,8 +271,21 @@ export default function LiveMap(p: LiveMapProps) {
         drawJourney();
         drawLine();
         drawSelected();
+        drawStation();
         drawTripZones();
         showZones();
+      };
+
+      const drawStation = () => {
+        const src = map.getSource("stsel") as GeoJSONSource | undefined;
+        if (!src) return;
+        const i = props.current.selectedStation;
+        const s = i != null ? net.stations[i] : null;
+        src.setData(
+          s
+            ? { type: "FeatureCollection", features: (s.p ?? [[s.la, s.lo]]).map(([la, lo], j) => ({ type: "Feature" as const, properties: { n: s.n, a: j ? 0 : 1 }, geometry: { type: "Point" as const, coordinates: [lo, la] } })) }
+            : EMPTY,
+        );
       };
 
       /** On a journey, fill its zones and fade the rest; elsewhere every zone looks the same. */
@@ -326,7 +396,7 @@ export default function LiveMap(p: LiveMapProps) {
           if (!g) continue;
           const pos = positionAt(v, g, now);
           if (!pos) continue;
-          feats.push({ type: "Feature", properties: { k, c: v.route.color, t: v.route.text, s: v.route.short, live: v.rt?.live ? 1 : 0, late: (v.rt?.delay ?? 0) >= 120 ? 1 : 0, sel: k === selected.current ? 1 : 0 }, geometry: { type: "Point", coordinates: [pos.lon, pos.lat] } });
+          feats.push({ type: "Feature", properties: { k, c: v.route.color, t: v.route.text, s: v.route.short, live: v.rt?.live ? 1 : 0, late: (v.rt?.delay ?? 0) >= 120 ? 1 : 0, sel: k === selected.current ? 1 : 0, b: Math.round(pos.bearing) }, geometry: { type: "Point", coordinates: [pos.lon, pos.lat] } });
           if (k === selected.current && popup.current) {
             popup.current.setLngLat([pos.lon, pos.lat]).setHTML(popupHtml(v, now, props.current.mode !== "line"));
           }
@@ -384,15 +454,23 @@ export default function LiveMap(p: LiveMapProps) {
         clearTimeout(deb);
         deb = setTimeout(loadExplore, 350);
       });
+      // Stop dots are a few pixels across, so a tap picks the nearest one within TAP_PX rather than needing to
+      // land on it. Vehicles are big enough to hit and have their own handler below.
+      const stationNear = (pt: { x: number; y: number }): number | null => {
+        if (!map.getLayer("stations")) return null;
+        let best: number | null = null, bd = Infinity;
+        for (const f of map.queryRenderedFeatures([[pt.x - TAP_PX, pt.y - TAP_PX], [pt.x + TAP_PX, pt.y + TAP_PX]], { layers: ["stations"] }) as any[]) {
+          const q = map.project(f.geometry.coordinates);
+          const d = Math.hypot(q.x - pt.x, q.y - pt.y);
+          if (d <= TAP_PX && d < bd) { bd = d; best = f.properties.i; }
+        }
+        return best;
+      };
       map.on("click", (e: any) => {
-        if (!props.current.onPoint) return;
-        const hit = map.queryRenderedFeatures(e.point, { layers: ["veh", "stations"].filter((l) => map.getLayer(l)) });
-        if (hit.length) return;
-        props.current.onPoint([e.lngLat.lat, e.lngLat.lng]);
-      });
-      map.on("click", "stations", (e: any) => {
-        const f = e.features?.[0];
-        if (f) props.current.onStation?.(f.properties.i);
+        if (map.getLayer("veh") && map.queryRenderedFeatures(e.point, { layers: ["veh"] }).length) return;
+        const i = stationNear(e.point);
+        if (i != null) props.current.onStation?.(i);
+        else props.current.onPoint?.([e.lngLat.lat, e.lngLat.lng]);
       });
       map.on("click", "veh", async (e: any) => {
         const k = e.features?.[0]?.properties?.k as string;
@@ -451,7 +529,7 @@ export default function LiveMap(p: LiveMapProps) {
         if (!b) return;
         props.current.onLine?.({ pattern: +b.dataset.line!, tripId: b.dataset.trip!, date: b.dataset.date! });
       });
-      (map as any)._afsted = { drawPins, drawJourney, drawLine, drawTripZones, fitLine, loadLine, render, showZones, vehicles };
+      (map as any)._afsted = { drawPins, drawJourney, drawLine, drawStation, drawTripZones, fitLine, loadLine, render, showZones, vehicles };
     })();
 
     return () => {
@@ -494,6 +572,11 @@ export default function LiveMap(p: LiveMapProps) {
     const a = mapRef.current && (mapRef.current as any)._afsted;
     a?.drawTripZones();
   }, [p.tripZones?.join()]);
+
+  useEffect(() => {
+    const a = mapRef.current && (mapRef.current as any)._afsted;
+    a?.drawStation();
+  }, [p.selectedStation]);
 
   useEffect(() => {
     if (!zoneErr) return;

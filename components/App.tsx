@@ -10,7 +10,8 @@ import { Icon, modeIcon } from "./Icons";
 import { LineBadge } from "./LineBadge";
 import { LegAlternatives, type AltOption } from "./LegAlternatives";
 import type { LineQuery } from "./LineSheet";
-import { tripZones, zoneIndex, type ZoneIndex } from "@/lib/zones";
+import { tripZones, zoneIndex, type TripZones, type ZoneIndex } from "@/lib/zones";
+import { fareFor, kr, type Fare } from "@/lib/fares";
 
 const LineSheet = dynamic(() => import("./LineSheet"), { ssr: false });
 
@@ -31,6 +32,21 @@ const POPULAR = ["København H", "Nørreport", "Lyngby", "DTU", "Kongens Nytorv"
 function greet() {
   const h = new Date().getHours();
   return h < 5 ? "God nat" : h < 10 ? "God morgen" : h < 12 ? "God formiddag" : h < 18 ? "God eftermiddag" : "God aften";
+}
+
+/** A trip's zones and adult fare, worked out once per itinerary: the result list re-renders every second. */
+const tripCache = new WeakMap<Itinerary, { tz: TripZones; fare: Fare } | null>();
+function tripFare(zix: ZoneIndex | null, it: Itinerary) {
+  if (!zix) return null;
+  let x = tripCache.get(it);
+  if (x === undefined) {
+    const rides = it.legs.filter((l): l is TransitLeg => l.type === "transit");
+    const tz = tripZones(zix, rides);
+    // Rejsekort's off-peak discount goes by when the first ride starts.
+    x = tz ? { tz, fare: fareFor(tz.ticket, tz.rejsekort, rides[0]?.dep ?? it.dep) } : null;
+    tripCache.set(it, x);
+  }
+  return x;
 }
 
 /** DOT's fare zones, for a trip's zone count. Null until loaded, or if the zones file is missing. */
@@ -489,6 +505,7 @@ function Results(p: {
   onBack: () => void; onSave: () => void; onFilter: (f: string) => void; onOpen: (i: number) => void; onPage: (d: number) => void; onLine: OpenLine;
 }) {
   const now = useNow();
+  const zix = useZoneIndex();
   let list = p.results.map((it, i) => ({ it, i }));
   if (p.filter === "few") { const m = Math.min(...list.map((x) => x.it.transfers)); list = list.filter((x) => x.it.transfers === m); }
   if (p.filter === "nobus") list = list.filter((x) => !x.it.legs.some((l) => l.type === "transit" && l.route.mode === "bus"));
@@ -534,6 +551,7 @@ function Results(p: {
               </div>
               <div className="r3">
                 <span className="ii">{legs[0] ? <RtIcon rt={p.rt[rtKey(legs[0].tripId, legs[0].serviceDate)]} sm /> : <Icon name="clock" />}{until(it.dep + d0 * 1000, now) || (legs[0]?.from.platform ? `Spor ${legs[0].from.platform}` : MODE_LABEL[legs[0]?.route.mode ?? "bus"])}</span>
+                {(() => { const tf = tripFare(zix, it); return tf ? <span className="ii fare" title={`Billet ${kr(tf.fare.single)} · Rejsekort ${kr(tf.fare.rejsekort)}`}><Icon name="zones" />{tf.tz.ticket} zoner · {kr(tf.fare.single)}</span> : null; })()}
                 <span className="ii">{it.transfers ? <><Icon name="swap" />{it.transfers} skift</> : <><Icon name="bolt" />Direkte</>}</span>
               </div>
             </button>
@@ -592,7 +610,8 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
   };
   const now = useNow();
   const zix = useZoneIndex();
-  const tz = useMemo(() => (zix && p.it ? tripZones(zix, p.it.legs.filter((l): l is TransitLeg => l.type === "transit")) : null), [zix, p.it]);
+  const tf = p.it ? tripFare(zix, p.it) : null;
+  const tz = tf?.tz ?? null;
   const it = p.it;
   if (!it) return null;
   const tr = it.transfers;
@@ -615,7 +634,11 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
             <div className="zrow">
               <span className="ii"><Icon name="zones" /><b>{tz.ticket} zoner</b></span>
               <span className="zpath">Zone {tz.zones.join(" › ")}</span>
-              {tz.rejsekort !== tz.ticket && <span className="zrk">Rejsekort: {tz.rejsekort} zoner</span>}
+              <span className="zrk">
+                Billet <b>{kr(tf!.fare.single)}</b> · Rejsekort <b>{kr(tf!.fare.rejsekort)}</b>
+                {tz.rejsekort !== tz.ticket && ` (${tz.rejsekort} zoner)`}
+                {tf!.fare.offPeak && <span className="zoff"> −20 % uden for myldretid</span>}
+              </span>
             </div>
           )}
         </div>
@@ -766,7 +789,7 @@ function MapView(p: {
       ) : (
         <div className="top"><div><div className="hello">Busser og tog i realtid</div><h1>Kort</h1></div></div>
       )}
-      <LiveMap network={p.net} theme={p.theme} height="min(56vh,480px)" mode="explore" focus={p.focus} start={p.here?.ll} autoLocate onStation={p.onSel} onLocate={p.onLocate} onLine={p.onLine} onPoint={p.onPoint} pins={p.pins} />
+      <LiveMap network={p.net} theme={p.theme} height="min(56vh,480px)" mode="explore" focus={p.focus} start={p.here?.ll} autoLocate selectedStation={p.mapSel} onStation={p.onSel} onLocate={p.onLocate} onLine={p.onLine} onPoint={p.onPoint} pins={p.pins} />
       <div className="legend"><span><RtIcon rt={{ live: true, delay: 0, at: 0, source: "api" }} sm />Live-data</span><span><RtIcon sm />Kun køreplan</span><span>Tryk for at sætte en nål</span></div>
       {p.drop && !s ? (
         <div className="card spanel fadein">
