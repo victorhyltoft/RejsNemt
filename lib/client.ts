@@ -120,9 +120,14 @@ export function distKm(a: [number, number], b: [number, number]) {
   return 12742 * Math.asin(Math.sqrt(h));
 }
 
+/** Distance to a station's nearest stop, not to its own position: its stops can be a road's width apart. */
+export function stationKm(at: [number, number], s: Station) {
+  return s.p ? Math.min(...s.p.map((q) => distKm(at, q))) : distKm(at, [s.la, s.lo]);
+}
+
 export function nearby(list: Station[], at: [number, number], n = 6) {
   return list
-    .map((s) => ({ s, km: distKm(at, [s.la, s.lo]) }))
+    .map((s) => ({ s, km: stationKm(at, s) }))
     .sort((a, b) => a.km - b.km)
     .slice(0, n);
 }

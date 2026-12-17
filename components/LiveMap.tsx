@@ -117,9 +117,18 @@ export default function LiveMap(p: LiveMapProps) {
         if (e?.code === 1) sv("geo", false);
       });
 
+      // One dot per stop, where the stop really is: a bus station usually has one stop per direction, often
+      // on opposite sides of the road. `a` marks the station's own position, which carries its label and is
+      // the only dot shown for rail stations when zoomed out.
       const stationsFc = {
         type: "FeatureCollection" as const,
-        features: net.stations.map((s) => ({ type: "Feature" as const, properties: { i: s.i, n: s.n, rail: s.m & 15 ? 1 : 0 }, geometry: { type: "Point" as const, coordinates: [s.lo, s.la] } })),
+        features: net.stations.flatMap((s) =>
+          (s.p ?? [[s.la, s.lo]]).map(([la, lo], j) => ({
+            type: "Feature" as const,
+            properties: { i: s.i, n: s.n, rail: s.m & 15 && j < (s.pr ?? Infinity) ? 1 : 0, a: j ? 0 : 1 },
+            geometry: { type: "Point" as const, coordinates: [lo, la] },
+          })),
+        ),
       };
 
       const addLayers = () => {
@@ -156,7 +165,7 @@ export default function LiveMap(p: LiveMapProps) {
           id: "stations",
           type: "circle",
           source: "stations",
-          filter: props.current.mode === "explore" ? ["any", ["==", ["get", "rail"], 1], [">=", ["zoom"], 14]] : ["==", ["get", "i"], -1],
+          filter: props.current.mode === "explore" ? ["any", ["all", ["==", ["get", "rail"], 1], ["==", ["get", "a"], 1]], [">=", ["zoom"], 14]] : ["==", ["get", "i"], -1],
           paint: {
             "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, ["case", ["==", ["get", "rail"], 1], 2.5, 1.5], 15, ["case", ["==", ["get", "rail"], 1], 6, 4]],
             "circle-color": halo,
@@ -184,7 +193,7 @@ export default function LiveMap(p: LiveMapProps) {
           id: "station-labels",
           type: "symbol",
           source: "stations",
-          filter: props.current.mode === "explore" ? ["any", ["all", ["==", ["get", "rail"], 1], [">=", ["zoom"], 12]], [">=", ["zoom"], 15.5]] : ["==", ["get", "i"], -1],
+          filter: props.current.mode === "explore" ? ["all", ["==", ["get", "a"], 1], ["any", ["all", ["==", ["get", "rail"], 1], [">=", ["zoom"], 12]], [">=", ["zoom"], 15.5]]] : ["==", ["get", "i"], -1],
           layout: { "text-field": ["get", "n"], "text-size": 12, "text-offset": [0.8, 0], "text-anchor": "left", "text-font": ["DIN Pro Medium", "Arial Unicode MS Regular"], "text-optional": true },
           paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 },
         });

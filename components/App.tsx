@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NetworkJson } from "@/lib/format";
 import type { Departure, Itinerary, Realtime, TransitLeg } from "@/lib/types";
 import { MODE_LABEL, type Mode } from "@/lib/modes";
-import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, loadZones, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, rtStatus, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
+import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, loadZones, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, stationKm, rtStatus, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
 import { RtIcon } from "./RtIcon";
 import { Icon, modeIcon } from "./Icons";
 import { LineBadge } from "./LineBadge";
@@ -796,7 +796,7 @@ function MapView(p: {
             </div>
             <button className="icon-btn flat" onClick={p.onClose} aria-label="Luk"><Icon name="x" /></button>
           </div>
-          {origin && <div className="ii sub"><Icon name="walk" />{distTxt(distKm(origin.ll, [s.la, s.lo]))} fra {origin.label}{walkTxt(distKm(origin.ll, [s.la, s.lo])) ? ` · ${walkTxt(distKm(origin.ll, [s.la, s.lo]))}` : ""}</div>}
+          {origin && <div className="ii sub"><Icon name="walk" />{distTxt(stationKm(origin.ll, s))} fra {origin.label}{walkTxt(stationKm(origin.ll, s)) ? ` · ${walkTxt(stationKm(origin.ll, s))}` : ""}</div>}
           {deps === null ? <div className="empty" style={{ padding: 20 }}><div className="spin" /></div> : deps.slice(0, 4).map((d) => <DepRow key={d.tripId + d.serviceDate} d={d} now={now} onLine={p.onLine} />)}
           <div className="acts">
             <button onClick={() => p.onFrom(s.i)}><Icon name="route" />Rejs herfra</button>

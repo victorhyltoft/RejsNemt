@@ -292,10 +292,30 @@ async function main() {
     stationOf[i] = k;
     st.stops[k].push(i);
   }
+  // A station's position is one of its own stops, never their average: the two stops of a bus station on
+  // either side of a motorway average out to the middle of the road (Lundtofteparken (Helsingørmotorvejen)).
+  // It's the most central stop, and in a hub the most central platform, not a point between the platforms
+  // and the bus stops. The map also gets every stop's own position (`pts`), so it can draw each one where
+  // it is; stops closer than STOP_MERGE_M to one already listed share its dot.
+  const pts: { p: [number, number][]; rail: number }[] = [];
   for (let k = 0; k < st.id.length; k++) {
     const ss = st.stops[k];
-    st.lat[k] = +(ss.reduce((a, i) => a + sLat[i], 0) / ss.length).toFixed(6);
-    st.lon[k] = +(ss.reduce((a, i) => a + sLon[i], 0) / ss.length).toFixed(6);
+    const rail = ss.filter((i) => stopModes[i] & RAIL_BITS);
+    const core = rail.length ? rail : ss;
+    let best = core[0], bd = Infinity;
+    for (const i of core) {
+      let d = 0;
+      for (const j of core) d += haversine(sLat[i], sLon[i], sLat[j], sLon[j]);
+      if (d < bd) { bd = d; best = i; }
+    }
+    st.lat[k] = sLat[best];
+    st.lon[k] = sLon[best];
+    const p: [number, number][] = [[sLat[best], sLon[best]]];
+    const add = (list: number[]) => { for (const i of list) if (!p.some(([a, o]) => haversine(a, o, sLat[i], sLon[i]) < STOP_MERGE_M)) p.push([sLat[i], sLon[i]]); };
+    add(core);
+    const nCore = p.length;
+    add(ss.filter((i) => !(stopModes[i] & RAIL_BITS)));
+    pts.push({ p, rail: rail.length ? nCore : 0 });
   }
 
   const routeIds = [...new Set([...patterns.values()].map((p) => p.route))];
@@ -450,7 +470,13 @@ async function main() {
     days,
     generatedAt: tt.generatedAt,
     routes: routes.id.map((_, i) => ({ s: routes.short[i], m: routes.mode[i], c: routes.color[i], t: routes.text[i] })),
-    stations: st.id.map((_, k) => ({ i: k, n: st.name[k], la: st.lat[k], lo: st.lon[k], m: st.modes[k], r: st.routes[k].slice(0, 12) })),
+    stations: st.id.map((_, k) => {
+      const { p, rail } = pts[k];
+      const s: NetworkJson["stations"][number] = { i: k, n: st.name[k], la: st.lat[k], lo: st.lon[k], m: st.modes[k], r: st.routes[k].slice(0, 12) };
+      if (p.length > 1) s.p = p.map(([a, o]) => [+a.toFixed(5), +o.toFixed(5)]);
+      if (rail && rail < p.length) s.pr = rail;
+      return s;
+    }),
   };
   fs.writeFileSync(path.join(PUB, "network.json"), JSON.stringify(network));
 
@@ -477,6 +503,8 @@ async function main() {
 const MODE_ORDER: Record<Mode, number> = { stog: 0, metro: 1, letbane: 2, tog: 3, bus: 4, faerge: 5 };
 
 const RAIL_BITS = MODE_BIT.stog | MODE_BIT.metro | MODE_BIT.letbane | MODE_BIT.tog;
+/** Stops of one station closer than this are drawn as one dot (platforms of one track, stops sharing a kerb). */
+const STOP_MERGE_M = 15;
 /** Same base name ("Lyngby St." / "Lyngby St. (Letbane)"). */
 const HUB_RADIUS_M = 400;
 /** Base names that only match once "St." is ignored ("Kirkebjerg (Letbane)" / "Kirkebjerg St. (Park Allé)"):
