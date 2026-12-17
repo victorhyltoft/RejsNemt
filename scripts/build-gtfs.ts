@@ -518,60 +518,96 @@ const hubLoose = (base: string) => {
 };
 const KIND_SUFFIX = /\s*\((metro|letbane|s-tog|tog|togbus|bus)\)\s*$/i;
 
+/** Rail stations of different kinds (S-tog, Metro, Letbane, train) whose nearest platforms are closer than
+ * this are one interchange, whatever they're called. Names alone broke when Rejseplanen renamed stops in its
+ * 14 Dec 2026 feed: "Lyngby St. (Letbane)" became "Lyngby" (208 m from the S-tog platforms) and the airport
+ * Metro "Lufthavnen St. (Metro)" (159 m from the train). The closest rail stations of different kinds that
+ * really are apart are 331 m (Lyngby Centrum / Lyngby Lokal St.) and 356 m (Herlev Bymidte / Herlev St.). */
+const HUB_RAIL_RADIUS_M = 250;
+
 /**
  * Rejseplanen names the parts of one interchange differently ("Lyngby St.", "Lyngby St. (Letbane)",
  * "Lyngby St. (Jernbanepladsen)"), so the name-based grouping above keeps them apart. Merge every
- * station that shares a rail station's base name and lies near it. Bus-only look-alikes
- * ("Hovedgaden (A)" / "Hovedgaden (B)") are left alone.
+ * station that shares a rail station's base name and lies near it, and rail stations of different
+ * kinds that lie next to each other. Bus-only look-alikes ("Hovedgaden (A)" / "Hovedgaden (B)") are
+ * left alone.
  * Returns old key → hub key, and the display name of each hub.
  */
 function mergeHubs(keys: string[], nameOf: (key: string) => string, lat: number[], lon: number[], modes: number[]) {
-  type Agg = { key: string; name: string; base: string; la: number; lo: number; n: number; m: number };
+  type Agg = { id: number; key: string; name: string; base: string; la: number; lo: number; n: number; m: number; stops: number[] };
   const agg = new Map<string, Agg>();
+  const all: Agg[] = [];
   keys.forEach((k, i) => {
     let a = agg.get(k);
-    if (!a) { const name = nameOf(k); a = { key: k, name, base: hubBase(name), la: 0, lo: 0, n: 0, m: 0 }; agg.set(k, a); }
-    a.la += lat[i]; a.lo += lon[i]; a.n++; a.m |= modes[i];
+    if (!a) {
+      const name = nameOf(k);
+      a = { id: all.length, key: k, name, base: hubBase(name), la: 0, lo: 0, n: 0, m: 0, stops: [] };
+      agg.set(k, a);
+      all.push(a);
+    }
+    a.la += lat[i]; a.lo += lon[i]; a.n++; a.m |= modes[i]; a.stops.push(i);
   });
+  for (const a of all) { a.la /= a.n; a.lo /= a.n; }
+  const parent = all.map((a) => a.id);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const union = (a: Agg, b: Agg) => { parent[find(b.id)] = find(a.id); };
+
+  // By name: stations sharing a rail station's base name, near it.
   const byBase = new Map<string, Agg[]>();
-  for (const a of agg.values()) {
-    a.la /= a.n; a.lo /= a.n;
+  for (const a of all) {
     const b = hubLoose(a.base);
     if (!b) continue;
     let l = byBase.get(b);
     if (!l) { l = []; byBase.set(b, l); }
     l.push(a);
   }
-  const remap = new Map<string, string>();
-  const names = new Map<string, string>();
   const near = (a: Agg, b: Agg) => haversine(a.la, a.lo, b.la, b.lo) < (a.base === b.base ? HUB_RADIUS_M : HUB_LOOSE_RADIUS_M);
   for (const list of byBase.values()) {
     if (list.length < 2) continue;
     const rails = list.filter((a) => a.m & RAIL_BITS);
     if (!rails.length) continue;
-    const parent = rails.map((_, i) => i);
-    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    for (let i = 0; i < rails.length; i++) for (let j = i + 1; j < rails.length; j++) if (near(rails[i], rails[j])) parent[find(j)] = find(i);
-    const members = new Map<number, Agg[]>();
-    rails.forEach((a, i) => { const r = find(i); members.set(r, [...(members.get(r) || []), a]); });
+    for (let i = 0; i < rails.length; i++) for (let j = i + 1; j < rails.length; j++) if (near(rails[i], rails[j])) union(rails[i], rails[j]);
     for (const a of list) {
       if (a.m & RAIL_BITS) continue;
-      let best = -1, bd = Infinity;
-      rails.forEach((r, i) => {
+      let best: Agg | null = null, bd = Infinity;
+      for (const r of rails) {
         const d = haversine(a.la, a.lo, r.la, r.lo);
-        if (near(a, r) && d < bd) { bd = d; best = i; }
-      });
-      if (best >= 0) members.get(find(best))!.push(a);
+        if (near(a, r) && d < bd) { bd = d; best = r; }
+      }
+      if (best) union(best, a);
     }
-    for (const group of members.values()) {
-      if (group.length < 2) continue;
-      // Name the hub after its plainest rail station: "Lyngby St." over "Lyngby St. (Letbane)".
-      const plain = (a: Agg) => +(a.name.replace(KIND_SUFFIX, "").trim().toLowerCase() !== a.base);
-      const hub = group.filter((a) => a.m & RAIL_BITS).sort((a, b) => plain(a) - plain(b) || +/\(/.test(a.name) - +/\(/.test(b.name) || b.n - a.n)[0];
-      names.set(hub.key, hub.name.replace(KIND_SUFFIX, "").trim());
-      for (const a of group) if (a !== hub) remap.set(a.key, hub.key);
-      if (process.env.HUB_DEBUG) console.log(`  hub ${names.get(hub.key)} <= ${group.filter((a) => a !== hub).map((a) => `${a.name} ${Math.round(haversine(a.la, a.lo, hub.la, hub.lo))}m`).join("; ")}`);
+  }
+
+  // By distance: rail stations of different kinds whose nearest platforms are next to each other.
+  const rails = all.filter((a) => a.m & RAIL_BITS);
+  const gap = (a: Agg, b: Agg) => Math.min(...a.stops.flatMap((i) => b.stops.map((j) => haversine(lat[i], lon[i], lat[j], lon[j]))));
+  for (let i = 0; i < rails.length; i++) {
+    for (let j = i + 1; j < rails.length; j++) {
+      const a = rails[i], b = rails[j];
+      if ((a.m & RAIL_BITS) === (b.m & RAIL_BITS) || haversine(a.la, a.lo, b.la, b.lo) > 2000) continue;
+      if (gap(a, b) < HUB_RAIL_RADIUS_M) union(a, b);
     }
+  }
+
+  const groups = new Map<number, Agg[]>();
+  for (const a of all) {
+    const r = find(a.id);
+    let g = groups.get(r);
+    if (!g) { g = []; groups.set(r, g); }
+    g.push(a);
+  }
+  const remap = new Map<string, string>();
+  const names = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // Name the hub after its plainest rail station: "Lyngby St." over "Lyngby St. (Letbane)", and a train or
+    // S-tog station over a Metro or Letbane stop ("Lyngby St." over the Letbane's "Lyngby").
+    const plain = (a: Agg) => +(a.name.replace(KIND_SUFFIX, "").trim().toLowerCase() !== a.base);
+    const light = (a: Agg) => +!(a.m & (MODE_BIT.stog | MODE_BIT.tog));
+    const hub = group.filter((a) => a.m & RAIL_BITS).sort((a, b) => plain(a) - plain(b) || +/\(/.test(a.name) - +/\(/.test(b.name) || light(a) - light(b) || b.n - a.n)[0];
+    names.set(hub.key, hub.name.replace(KIND_SUFFIX, "").trim());
+    for (const a of group) if (a !== hub) remap.set(a.key, hub.key);
+    if (process.env.HUB_DEBUG) console.log(`  hub ${names.get(hub.key)} <= ${group.filter((a) => a !== hub).map((a) => `${a.name} ${Math.round(haversine(a.la, a.lo, hub.la, hub.lo))}m`).join("; ")}`);
   }
   return { remap, names };
 }
