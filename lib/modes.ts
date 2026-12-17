@@ -20,46 +20,54 @@ export function modeFromRouteType(t: number, short = ""): Mode {
   return "bus";
 }
 
+/* Line colours follow DOT (dotdesign.nu) and Rejseplanen's feed, which DOT's departure screens draw on.
+   S-tog B–H and M1/M2 are DOT's. Neither source states S-tog A, M3, M4 or Letbane: A keeps its earlier
+   blue, and M3, M4 and Letbane use the values on Wikipedia's route modules until an official one turns up. */
 const KNOWN: Record<string, [string, string]> = {
   A: ["#0C8BD4", "#FFFFFF"],
-  B: ["#3FA34D", "#FFFFFF"],
-  Bx: ["#3FA34D", "#FFFFFF"],
-  C: ["#EF8A00", "#FFFFFF"],
-  E: ["#7B5AA6", "#FFFFFF"],
-  F: ["#BFD62F", "#111111"],
-  H: ["#E2001A", "#FFFFFF"],
-  M1: ["#00814F", "#FFFFFF"],
-  M2: ["#F2B900", "#111111"],
-  M3: ["#E3001B", "#FFFFFF"],
-  M4: ["#0091D1", "#FFFFFF"],
+  B: ["#50B848", "#FFFFFF"],
+  Bx: ["#A6CE39", "#111111"],
+  C: ["#F58A1F", "#FFFFFF"],
+  E: ["#767082", "#FFFFFF"],
+  F: ["#FFC20E", "#111111"],
+  H: ["#EF4130", "#FFFFFF"],
+  M1: ["#008265", "#FFFFFF"],
+  M2: ["#FFC425", "#111111"],
+  M3: ["#E40037", "#FFFFFF"],
+  M4: ["#009CD3", "#FFFFFF"],
 };
 
 const MODE_DEFAULT: Record<Mode, [string, string]> = {
   stog: ["#0C8BD4", "#FFFFFF"],
-  metro: ["#00814F", "#FFFFFF"],
-  letbane: ["#00A19A", "#FFFFFF"],
+  metro: ["#008265", "#FFFFFF"],
+  letbane: ["#47C376", "#111111"],
   tog: ["#4B5563", "#FFFFFF"],
-  bus: ["#FFC20E", "#111111"],
-  faerge: ["#0E7490", "#FFFFFF"],
+  bus: ["#FDAE00", "#111111"],
+  faerge: ["#1A4F6C", "#FFFFFF"],
 };
 
-/** Movia's scheme: A-buses red, S-buses blue, C-buses light blue, E-buses green, every other bus yellow. */
+/** Movia's scheme in DOT's colours: A-buses red, S-buses blue, C-buses cyan, E-buses green, night buses grey.
+ *  Other buses (R-buses, other regions) take the feed's colour, else yellow. The feed's E-bus green (#00B26B)
+ *  is too light for white numbers, so E uses DOT's darker green. */
 const BUS_SUFFIX: Record<string, [string, string]> = {
-  A: ["#E2001A", "#FFFFFF"],
-  S: ["#0072BC", "#FFFFFF"],
-  C: ["#00A3E0", "#FFFFFF"],
-  E: ["#2E7D32", "#FFFFFF"],
+  A: ["#B8211C", "#FFFFFF"],
+  S: ["#0065AA", "#FFFFFF"],
+  C: ["#00A5CC", "#FFFFFF"],
+  E: ["#00825B", "#FFFFFF"],
+  N: ["#999999", "#111111"],
 };
+
+function feedColors(color?: string, text?: string): [string, string] | null {
+  if (!color || !/^[0-9a-f]{6}$/i.test(color) || color.toUpperCase() === "FFFFFF") return null;
+  // Some feed routes (803/804/806) give the same colour for text and background.
+  const ok = text && /^[0-9a-f]{6}$/i.test(text) && text.toUpperCase() !== color.toUpperCase();
+  return ["#" + color, ok ? "#" + text : luminance(color) > 0.55 ? "#111111" : "#FFFFFF"];
+}
 
 export function lineColors(short: string, mode: Mode, color?: string, text?: string): [string, string] {
   if (KNOWN[short] && (mode === "stog" || mode === "metro")) return KNOWN[short];
-  if (mode === "bus") return BUS_SUFFIX[/[ASCE]$/.exec(short)?.[0] ?? ""] ?? MODE_DEFAULT.bus;
-  if (color && /^[0-9a-f]{6}$/i.test(color) && color.toUpperCase() !== "FFFFFF") {
-    // Some feed routes (803/804/806) give the same colour for text and background.
-    const ok = text && /^[0-9a-f]{6}$/i.test(text) && text.toUpperCase() !== color.toUpperCase();
-    return ["#" + color, ok ? "#" + text : luminance(color) > 0.55 ? "#111111" : "#FFFFFF"];
-  }
-  return MODE_DEFAULT[mode];
+  if (mode === "bus") return BUS_SUFFIX[/[ASCEN]$/.exec(short)?.[0] ?? ""] ?? feedColors(color, text) ?? MODE_DEFAULT.bus;
+  return feedColors(color, text) ?? MODE_DEFAULT[mode];
 }
 
 function luminance(hex: string) {
