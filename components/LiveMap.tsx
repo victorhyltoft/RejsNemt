@@ -14,7 +14,6 @@ const EMPTY = { type: "FeatureCollection" as const, features: [] as any[] };
 const VEHICLE_MIN_ZOOM = 12.5;
 /** A tap selects the nearest stop within this many pixels: stop dots are only 3–6 px across. */
 const TAP_PX = 18;
-const ACCENT = "#2F6BFF";
 
 /**
  * The direction arrow drawn on each vehicle, as a signed distance field (the format Mapbox's text uses), so one
@@ -162,8 +161,11 @@ export default function LiveMap(p: LiveMapProps) {
 
       const addLayers = () => {
         const dark = props.current.theme === "dark";
-        const halo = dark ? "#151821" : "#ffffff";
-        const ink = dark ? "#F2F4F7" : "#0E1116";
+        // Match the app theme in globals.css (card, text, accent, warn).
+        const halo = dark ? "#1F1D1A" : "#ffffff";
+        const ink = dark ? "#EFECE7" : "#232322";
+        const accent = dark ? "#8FA2EC" : "#263B8E";
+        const late = dark ? "#F0646A" : "#C21E2B";
         // Fare zones: one blue with dark blue borders, kept faint so the map underneath stays readable. Like DOT's
         // zone map, zones 1–99 are a little stronger than 100–199, and those than 200+. Tint and borders go under
         // the base map's labels; numbers further up, over our lines and station dots.
@@ -228,7 +230,7 @@ export default function LiveMap(p: LiveMapProps) {
         });
         // The station you tapped: a ring round each of its stops and its name, so it's clear which one it was.
         map.addSource("stsel", { type: "geojson", data: EMPTY });
-        map.addLayer({ id: "stsel", type: "circle", source: "stsel", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 7, 15, 10], "circle-color": halo, "circle-stroke-color": ACCENT, "circle-stroke-width": 3.5 } });
+        map.addLayer({ id: "stsel", type: "circle", source: "stsel", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 7, 15, 10], "circle-color": halo, "circle-stroke-color": accent, "circle-stroke-width": 3.5 } });
         map.addLayer({
           id: "stsel-label",
           type: "symbol",
@@ -238,7 +240,7 @@ export default function LiveMap(p: LiveMapProps) {
           paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 2 },
         });
         map.addSource("ends", { type: "geojson", data: EMPTY });
-        map.addLayer({ id: "ends", type: "circle", source: "ends", paint: { "circle-radius": 7, "circle-color": ["case", ["==", ["get", "k"], "to"], ink, halo], "circle-stroke-color": ["case", ["==", ["get", "k"], "to"], halo, "#2F6BFF"], "circle-stroke-width": 3.5 } });
+        map.addLayer({ id: "ends", type: "circle", source: "ends", paint: { "circle-radius": 7, "circle-color": ["case", ["==", ["get", "k"], "to"], ink, halo], "circle-stroke-color": ["case", ["==", ["get", "k"], "to"], halo, accent], "circle-stroke-width": 3.5 } });
         map.addSource("pstops", { type: "geojson", data: EMPTY });
         map.addLayer({ id: "pstops", type: "circle", source: "pstops", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 3, 15, 6], "circle-color": halo, "circle-stroke-color": ["get", "c"], "circle-stroke-width": 2.5 } });
         map.addLayer({ id: "pstops-label", type: "symbol", source: "pstops", minzoom: 10.5, layout: { "text-field": ["get", "n"], "text-size": 11.5, "text-offset": [0.9, 0], "text-anchor": "left", "text-font": ["DIN Pro Medium", "Arial Unicode MS Regular"], "text-optional": true }, paint: { "text-color": ink, "text-halo-color": halo, "text-halo-width": 1.5 } });
@@ -262,11 +264,11 @@ export default function LiveMap(p: LiveMapProps) {
           },
           paint: { "icon-color": ["get", "c"], "icon-halo-color": halo, "icon-halo-width": 1.5 },
         });
-        map.addLayer({ id: "veh", type: "circle", source: "veh", paint: { "circle-radius": ["case", ["==", ["get", "sel"], 1], 15, 12.5], "circle-color": ["get", "c"], "circle-stroke-color": ["case", ["==", ["get", "late"], 1], "#E5484D", halo], "circle-stroke-width": ["case", ["==", ["get", "late"], 1], 3, 2.5] } });
+        map.addLayer({ id: "veh", type: "circle", source: "veh", paint: { "circle-radius": ["case", ["==", ["get", "sel"], 1], 15, 12.5], "circle-color": ["get", "c"], "circle-stroke-color": ["case", ["==", ["get", "late"], 1], late, halo], "circle-stroke-width": ["case", ["==", ["get", "late"], 1], 3, 2.5] } });
         map.addLayer({ id: "veh-label", type: "symbol", source: "veh", layout: { "text-field": ["get", "s"], "text-size": ["case", [">", ["length", ["get", "s"]], 3], 8.5, 11], "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"], "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": ["get", "t"] } });
         map.addSource("pins", { type: "geojson", data: EMPTY });
-        map.addLayer({ id: "pins-halo", type: "circle", source: "pins", filter: ["==", ["get", "k"], "drop"], paint: { "circle-radius": 22, "circle-color": "#2F6BFF", "circle-opacity": 0.18 } });
-        map.addLayer({ id: "pins", type: "circle", source: "pins", paint: { "circle-radius": ["case", ["==", ["get", "k"], "drop"], 9, 8], "circle-color": ["match", ["get", "k"], "to", ink, "drop", "#2F6BFF", halo], "circle-stroke-color": ["match", ["get", "k"], "from", "#2F6BFF", halo], "circle-stroke-width": ["match", ["get", "k"], "from", 4, 3] } });
+        map.addLayer({ id: "pins-halo", type: "circle", source: "pins", filter: ["==", ["get", "k"], "drop"], paint: { "circle-radius": 22, "circle-color": accent, "circle-opacity": 0.18 } });
+        map.addLayer({ id: "pins", type: "circle", source: "pins", paint: { "circle-radius": ["case", ["==", ["get", "k"], "drop"], 9, 8], "circle-color": ["match", ["get", "k"], "to", ink, "drop", accent, halo], "circle-stroke-color": ["match", ["get", "k"], "from", accent, halo], "circle-stroke-width": ["match", ["get", "k"], "from", 4, 3] } });
         drawPins();
         drawJourney();
         drawLine();

@@ -510,12 +510,12 @@ function Results(p: {
   if (p.filter === "few") { const m = Math.min(...list.map((x) => x.it.transfers)); list = list.filter((x) => x.it.transfers === m); }
   if (p.filter === "nobus") list = list.filter((x) => !x.it.legs.some((l) => l.type === "transit" && l.route.mode === "bus"));
   if (p.filter === "fast") list = [...list].sort((a, b) => a.it.arr - a.it.dep - (b.it.arr - b.it.dep));
-  const sub = p.searchAt ? `${p.mode === "dep" ? "Afgang fra" : "Ankomst senest"} ${p.searchAt.slice(11, 16)}` : "Afgang nu";
+  const sub = p.searchAt ? `${p.mode === "dep" ? "afgang" : "ankomst senest"} ${p.searchAt.slice(11, 16)}` : "afgang nu";
   return (
     <>
       <div className="bar">
         <button className="icon-btn" onClick={p.onBack} aria-label="Tilbage"><Icon name="back" /></button>
-        <div className="ttl"><b>{p.from.n} → {p.to.n}</b><span>{sub}</span></div>
+        <div className="ttl"><b>{p.to.n}</b><span>fra {p.from.n} · {sub}</span></div>
         {p.from.i >= 0 && <button className={"icon-btn star" + (p.saved ? " on" : "")} onClick={p.onSave} aria-label="Gem"><Icon name="star" /></button>}
       </div>
       <div className="chips" style={{ margin: "2px 0 14px" }}>
