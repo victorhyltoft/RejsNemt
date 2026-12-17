@@ -3,14 +3,18 @@ import { useEffect, useRef, useState } from "react";
 import type { Map as MbMap, GeoJSONSource, Popup } from "mapbox-gl";
 import type { NetworkJson } from "@/lib/format";
 import type { Itinerary, Realtime, VehicleTrip } from "@/lib/types";
-import { api, fmt, geoAllowed, geoOf, patternGeos, rtKey, rtStatus, sv } from "@/lib/client";
+import { api, fmt, geoAllowed, geoOf, ld, loadZones, patternGeos, rtKey, rtStatus, sv } from "@/lib/client";
 import { positionAt } from "@/lib/vehicle-position";
 import { MODE_LABEL } from "@/lib/modes";
 import { rtIconHtml } from "./RtIcon";
+import { Icon } from "./Icons";
 
 const TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || "";
 const EMPTY = { type: "FeatureCollection" as const, features: [] as any[] };
 const VEHICLE_MIN_ZOOM = 12.5;
+const ZONE_LAYERS = ["zones-fill", "zones-line", "zones-label"];
+/** Neighbouring zones get different tints (the colour index `c` comes from scripts/build-zones.ts). */
+const ZONE_TINTS = ["#7B61FF", "#2F80ED", "#12A594", "#F2994A", "#E5488A"];
 
 export interface LiveMapProps {
   network: NetworkJson;
@@ -69,6 +73,10 @@ export default function LiveMap(p: LiveMapProps) {
   props.current = p;
   const [err, setErr] = useState<string | null>(TOKEN ? null : "Kortet mangler en Mapbox-nøgle (NEXT_PUBLIC_MAPBOX_TOKEN).");
   const [zoomHint, setZoomHint] = useState(false);
+  const [zones, setZones] = useState(() => ld<boolean>("zones", false));
+  const [zoneErr, setZoneErr] = useState(false);
+  const zonesOn = useRef(zones);
+  zonesOn.current = zones;
 
   useEffect(() => {
     if (!TOKEN || !el.current) return;
@@ -115,6 +123,13 @@ export default function LiveMap(p: LiveMapProps) {
         const dark = props.current.theme === "dark";
         const halo = dark ? "#151821" : "#ffffff";
         const ink = dark ? "#F2F4F7" : "#0E1116";
+        // Fare zones: tint and borders under the base map's labels; numbers further up, over our lines and station dots.
+        const zoneInk = dark ? "#A5B4FC" : "#4338CA";
+        const polys: any = ["!=", ["geometry-type"], "Point"];
+        const baseLabels = map.getStyle()?.layers?.find((l) => l.type === "symbol")?.id;
+        map.addSource("zones", { type: "geojson", data: EMPTY, attribution: "Takstzoner: Movia/DOT" });
+        map.addLayer({ id: "zones-fill", type: "fill", source: "zones", filter: polys, layout: { visibility: "none" }, paint: { "fill-color": ["match", ["get", "c"], 0, ZONE_TINTS[0], 1, ZONE_TINTS[1], 2, ZONE_TINTS[2], 3, ZONE_TINTS[3], ZONE_TINTS[4]], "fill-opacity": dark ? 0.16 : 0.12 } }, baseLabels);
+        map.addLayer({ id: "zones-line", type: "line", source: "zones", filter: polys, layout: { visibility: "none", "line-join": "round" }, paint: { "line-color": zoneInk, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.6, 12, 1.4, 15, 2.4], "line-opacity": 0.6 } }, baseLabels);
         if (props.current.mode === "explore") {
           map.addSource("lines", { type: "geojson", data: "/data/lines.geojson" });
           map.addLayer({ id: "lines", type: "line", source: "lines", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": ["get", "c"], "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1.5, 14, 4], "line-opacity": 0.75 } });
@@ -138,6 +153,22 @@ export default function LiveMap(p: LiveMapProps) {
             "circle-stroke-color": ink,
             "circle-stroke-width": ["case", ["==", ["get", "rail"], 1], 2, 1.5],
           },
+        });
+        map.addLayer({
+          id: "zones-label",
+          type: "symbol",
+          source: "zones",
+          filter: ["==", ["geometry-type"], "Point"],
+          layout: {
+            visibility: "none",
+            // The number alone when zoomed out, with the zone's short name ("København/City") once there is room.
+            "text-field": ["step", ["zoom"], ["get", "z"], 11, ["format", ["get", "z"], {}, "\n", {}, ["get", "s"], { "font-scale": 0.62, "text-font": ["literal", ["DIN Pro Medium", "Arial Unicode MS Regular"]] }]],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 8, 12, 11, 18, 15, 23],
+            "text-font": ["DIN Pro Bold", "Arial Unicode MS Bold"],
+            "text-line-height": 1.1,
+            "text-padding": 6,
+          },
+          paint: { "text-color": zoneInk, "text-halo-color": halo, "text-halo-width": 2.5 },
         });
         map.addLayer({
           id: "station-labels",
@@ -164,6 +195,23 @@ export default function LiveMap(p: LiveMapProps) {
         drawJourney();
         drawLine();
         drawSelected();
+        showZones();
+      };
+
+      const showZones = async () => {
+        if (zonesOn.current) {
+          try {
+            const fc = await loadZones();
+            if (disposed) return;
+            (map.getSource("zones") as GeoJSONSource | undefined)?.setData(fc);
+          } catch {
+            if (disposed) return;
+            setZoneErr(true);
+            setZones(false);
+            return;
+          }
+        }
+        for (const id of ZONE_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", zonesOn.current ? "visible" : "none");
       };
 
       const drawPins = () => {
@@ -373,7 +421,7 @@ export default function LiveMap(p: LiveMapProps) {
         if (!b) return;
         props.current.onLine?.({ pattern: +b.dataset.line!, tripId: b.dataset.trip!, date: b.dataset.date! });
       });
-      (map as any)._afsted = { drawPins, drawJourney, drawLine, fitLine, loadLine, render, vehicles };
+      (map as any)._afsted = { drawPins, drawJourney, drawLine, fitLine, loadLine, render, showZones, vehicles };
     })();
 
     return () => {
@@ -407,6 +455,18 @@ export default function LiveMap(p: LiveMapProps) {
   }, [p.rt]);
 
   useEffect(() => {
+    sv("zones", zones);
+    const a = mapRef.current && (mapRef.current as any)._afsted;
+    a?.showZones();
+  }, [zones]);
+
+  useEffect(() => {
+    if (!zoneErr) return;
+    const t = setTimeout(() => setZoneErr(false), 4000);
+    return () => clearTimeout(t);
+  }, [zoneErr]);
+
+  useEffect(() => {
     const a = mapRef.current && (mapRef.current as any)._afsted;
     a?.drawPins();
   }, [p.pins?.from?.[0], p.pins?.from?.[1], p.pins?.to?.[0], p.pins?.to?.[1], p.pins?.drop?.[0], p.pins?.drop?.[1]]);
@@ -429,6 +489,12 @@ export default function LiveMap(p: LiveMapProps) {
     <div className="map" style={{ height: p.height }}>
       <div ref={el} className="mapbox" />
       {err && <div className="map-err">{err}</div>}
+      {!err && (
+        <button className={"zbtn" + (zones ? " on" : "")} aria-pressed={zones} title="Vis takstzoner" onClick={() => { setZoneErr(false); setZones((z) => !z); }}>
+          <Icon name="zones" />Zoner
+        </button>
+      )}
+      {zoneErr && <div className="hint ztop">Zonekortet kunne ikke hentes</div>}
       {p.mode === "explore" && zoomHint && !err && <div className="hint">Zoom ind for at se busser og tog live</div>}
     </div>
   );

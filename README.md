@@ -5,6 +5,7 @@ A personal journey planner for Zealand. It's a web app you add to your phone's h
 - **Route planning** runs on Rejseplanen's public GTFS timetable using our own planner (RAPTOR), so searches don't use API calls.
 - **Live delays** come from Rejseplanen API 2.0, only for trips you're looking at, and are cached for 30 seconds.
 - **Live map** (Mapbox) shows buses and trains moving along their routes. Each position is *estimated* from the timetable plus the latest known delay, the same way Google Maps does it for most operators.
+- **Fare zones**: the **Zoner** button on every map shows DOT's fare zones east of Storebælt, with each zone's number (and name when zoomed in). The app remembers whether it's on.
 
 ## Deploy to Vercel (free Hobby plan)
 
@@ -20,7 +21,7 @@ A personal journey planner for Zealand. It's a web app you add to your phone's h
    | `REJSEPLANEN_API_BASE` | The API 2.0 base URL shown on Labs (default `https://www.rejseplanen.dk/api`). |
    | `MOCK_REALTIME` | `1` to show fake delays while you wait for the key. Remove it once the key is in. |
 
-4. Deploy. The build downloads the timetable, filters it to Zealand and bakes it into the app (takes a few minutes).
+4. Deploy. The build downloads the timetable, filters it to Zealand and bakes it into the app (takes a few minutes). It also downloads the fare zones.
 5. On your phone, open the URL → Share → **Add to Home Screen**.
 
 ### Keep the timetable fresh
@@ -38,7 +39,8 @@ The included workflow (`.github/workflows/refresh-timetable.yml`) then redeploys
 pnpm install
 pnpm dev                   # downloads and builds the real timetable the first time (a few minutes)
 pnpm gtfs:sample           # optional: small fake network for quick testing instead
-pnpm test                  # planner + vehicle position checks
+pnpm zones                 # re-download the fare zones (otherwise refreshed when 30 days old)
+pnpm test                  # planner, vehicle position and fare zone checks
 ```
 
 `/api/status` shows the timetable date range and today's API call count.
@@ -52,6 +54,10 @@ The field names follow Rejseplanen's HAFAS-based API 2.0, but they haven't been 
 A daily safety cap (`RT_DAILY_LIMIT`, default 1500 calls) keeps you inside the free 50,000 calls/month.
 
 **Worth checking:** if your API access includes a vehicle-position service, those positions can replace the estimates in `lib/vehicle-position.ts`.
+
+## Fare zones
+
+`scripts/build-zones.ts` downloads the 211 DOT zones from Movia's public ArcGIS layer (`Hosted/Takstzoner`), keeps the ones valid today, simplifies them and writes `public/data/zones.geojson` (about 0.25 MB). The map loads that file the first time someone turns the zone view on. Neighbouring zones get different tints. If the download fails, the build still succeeds: it keeps the previous file if there is one, and otherwise the map says the zone map couldn't be loaded. Set `ZONES_URL` to use another source, or run `tsx scripts/build-zones.ts --file zones.geojson` with a local file.
 
 ## Coverage
 

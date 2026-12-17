@@ -3,6 +3,8 @@ import { plan } from "../lib/raptor";
 import { departures, patternGeo, vehicles } from "../lib/schedule";
 import { positionAt } from "../lib/vehicle-position";
 import { localToMs, toLocal } from "../lib/time";
+import { inPolygon } from "../lib/geo";
+import fs from "node:fs";
 
 const tt = timetable();
 // The sample feed says "Lyngby", the real one "Lyngby St.".
@@ -59,4 +61,31 @@ const g0 = patternGeo(tt, v0.pattern);
 const p0 = positionAt(v0, g0, t8)!, pd = positionAt({ ...v0, rt: { delay: 180, live: true, at: Date.now(), source: "mock" } }, g0, t8)!;
 check(p0.lon !== pd.lon || p0.lat !== pd.lat, "a 3-minute delay moves the vehicle back along its route");
 check(pd.nextTime - p0.nextTime === 180e3 || pd.next !== p0.next, "delay shifts the expected arrival at the next stop");
+// Fare zones (public/data/zones.geojson, from scripts/build-zones.ts; skipped when the download wasn't possible).
+const zonesFile = "public/data/zones.geojson";
+if (fs.existsSync(zonesFile)) {
+  type Ring = [number, number][];
+  const feats: any[] = JSON.parse(fs.readFileSync(zonesFile, "utf8")).features;
+  const areas = feats.filter((f) => f.geometry.type !== "Point");
+  const labels = feats.filter((f) => f.geometry.type === "Point");
+  const parts = (f: any): Ring[][] => (f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates);
+  const zoneAt = (la: number, lo: number) => areas.find((f) => parts(f).some((p) => inPolygon(lo, la, p)))?.properties.z;
+  check(areas.length > 100 && areas.every((f) => f.properties.z && f.properties.c >= 0), `${areas.length} fare zones, each with a number and a tint`);
+  check(labels.length === areas.length && labels.every((l) => zoneAt(l.geometry.coordinates[1], l.geometry.coordinates[0]) === l.properties.z), "every zone label lies inside its own zone");
+  // Neighbours: at least 3 vertices within ~30 m of the other zone's vertices.
+  const verts = areas.map((f) => parts(f).flat(2) as unknown as Ring);
+  let clash = 0;
+  for (let a = 0; a < areas.length; a++) for (let b = a + 1; b < areas.length; b++) {
+    if (areas[a].properties.c !== areas[b].properties.c) continue;
+    let near = 0;
+    for (const [x, y] of verts[a]) if (verts[b].some(([u, v]) => Math.abs(u - x) < 0.0005 && Math.abs(v - y) < 0.0003) && ++near >= 3) break;
+    if (near >= 3) clash++;
+  }
+  check(clash === 0, `neighbouring zones have different tints (${clash} clashes)`);
+  const at = (n: string) => { const i = st(n); return i >= 0 ? zoneAt(tt.j.stations.lat[i], tt.j.stations.lon[i]) : undefined; };
+  check(at("København H") === "1", `København H is in zone 1, "København, City" (${at("København H")})`);
+  const cph = ["Københavns Lufthavn", "CPH Lufthavn"].find((n) => st(n) >= 0);
+  if (cph) check(at(cph) === "4", `${cph} is in zone 4, "Lufthavnen, Tårnby og Dragør" (${at(cph)})`);
+}
+
 process.exit(fail ? 1 : 0);

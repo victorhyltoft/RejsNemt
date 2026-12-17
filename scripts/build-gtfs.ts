@@ -6,6 +6,7 @@ import yauzl from "yauzl";
 import { parse } from "csv-parse";
 import { FORMAT_VERSION, type NetworkJson, type TimetableJson } from "../lib/format";
 import { MODE_BIT, lineColors, modeFromRouteType, type Mode } from "../lib/modes";
+import { simplify } from "../lib/geo";
 
 const ROOT = process.cwd();
 const DATA = path.join(ROOT, "data");
@@ -545,28 +546,6 @@ function mergeHubs(keys: string[], nameOf: (key: string) => string, lat: number[
     }
   }
   return { remap, names };
-}
-
-function simplify(pts: [number, number][], tol: number): [number, number][] {
-  if (pts.length < 3) return pts;
-  const keep = new Uint8Array(pts.length);
-  keep[0] = keep[pts.length - 1] = 1;
-  const stack: [number, number][] = [[0, pts.length - 1]];
-  while (stack.length) {
-    const [a, b] = stack.pop()!;
-    let md = 0, mi = -1;
-    const [x1, y1] = pts[a], [x2, y2] = pts[b];
-    const dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy;
-    for (let i = a + 1; i < b; i++) {
-      const [x, y] = pts[i];
-      const u = L ? ((x - x1) * dx + (y - y1) * dy) / L : 0;
-      const ex = x - (x1 + u * dx), ey = y - (y1 + u * dy);
-      const d = ex * ex + ey * ey;
-      if (d > md) { md = d; mi = i; }
-    }
-    if (mi > 0 && md > tol * tol) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
-  }
-  return pts.filter((_, i) => keep[i]);
 }
 
 main().catch((e) => {

@@ -34,6 +34,11 @@ export async function placeName(ll: [number, number]): Promise<string | null> {
 let netPromise: Promise<NetworkJson> | null = null;
 export const loadNetwork = (): Promise<NetworkJson> => (netPromise ??= fetch("/data/network.json").then((r) => { if (!r.ok) { netPromise = null; throw new Error("network.json missing"); } return r.json() as Promise<NetworkJson>; }));
 
+export type ZonesJson = { type: "FeatureCollection"; features: any[] };
+let zonesPromise: Promise<ZonesJson> | null = null;
+/** DOT's fare zones, baked in by scripts/build-zones.ts. Loaded the first time the zone view is turned on. */
+export const loadZones = (): Promise<ZonesJson> => (zonesPromise ??= fetch("/data/zones.geojson").then((r) => { if (!r.ok) { zonesPromise = null; throw new Error("zones.geojson missing"); } return r.json(); }).catch((e) => { zonesPromise = null; throw e; }));
+
 export const api = {
   plan: (from: Place, to: Place, time: string | null, arriveBy: boolean) =>
     get<{ itineraries: Itinerary[] }>(`/api/plan?${placeQ("from", from)}&${placeQ("to", to)}${time ? `&time=${time}` : ""}${arriveBy ? "&arriveBy=1" : ""}`),
