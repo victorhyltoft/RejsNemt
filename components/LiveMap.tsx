@@ -126,11 +126,12 @@ export default function LiveMap(p: LiveMapProps) {
         const dark = props.current.theme === "dark";
         const halo = dark ? "#151821" : "#ffffff";
         const ink = dark ? "#F2F4F7" : "#0E1116";
-        // Fare zones: one faint blue with dark blue borders, so the map underneath stays readable. Tint and
-        // borders go under the base map's labels; numbers further up, over our lines and station dots.
+        // Fare zones: one blue with dark blue borders, kept faint so the map underneath stays readable. Like DOT's
+        // zone map, zones 1–99 are a little stronger than 100–199, and those than 200+. Tint and borders go under
+        // the base map's labels; numbers further up, over our lines and station dots.
         const zoneBlue = dark ? "#7C9BFF" : "#2F5BD3";
         const zoneInk = dark ? "#B4C6FF" : "#1E3A8A";
-        const zoneFill = dark ? 0.12 : 0.1;
+        const zoneFill: any = ["step", ["to-number", ["get", "z"], 0], dark ? 0.2 : 0.18, 100, dark ? 0.13 : 0.11, 200, dark ? 0.07 : 0.05];
         const polys = ZONE_POLYS;
         const baseLabels = map.getStyle()?.layers?.find((l) => l.type === "symbol")?.id;
         map.addSource("zones", { type: "geojson", data: EMPTY, attribution: "Takstzoner: Movia/DOT" });

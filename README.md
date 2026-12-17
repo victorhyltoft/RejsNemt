@@ -5,7 +5,7 @@ A personal journey planner for Zealand. It's a web app you add to your phone's h
 - **Route planning** runs on Rejseplanen's public GTFS timetable using our own planner (RAPTOR), so searches don't use API calls.
 - **Live delays** come from Rejseplanen API 2.0, only for trips you're looking at, and are cached for 30 seconds.
 - **Live map** (Mapbox) shows buses and trains moving along their routes. Each position is *estimated* from the timetable plus the latest known delay, the same way Google Maps does it for most operators.
-- **Fare zones**: the **Zoner** button on every map shows DOT's fare zones east of Storebælt, with each zone's number (and name when zoomed in). The app remembers whether it's on. A trip shows how many zones it costs and which zones it passes through, highlighted on its map.
+- **Fare zones**: the **Zoner** button on every map shows DOT's fare zones east of Storebælt, in one blue like DOT's zone map (zones 1–99 a little stronger than 100–199 and 200+), with each zone's number (and name when zoomed in). The app remembers whether it's on. A trip shows how many zones it costs and which zones it passes through, highlighted on its map.
 
 ## Deploy to Vercel (free Hobby plan)
 
