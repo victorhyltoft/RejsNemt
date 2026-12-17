@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { TimetableJson } from "./format";
+import { matchStopZones } from "./stop-zones";
 import { addDays, dayDiff, serviceDayStartMs } from "./time";
 
 export class Timetable {
@@ -14,8 +15,9 @@ export class Timetable {
   stationByStopId = new Map<string, number>();
   private _tripIndex: Map<string, number> | null = null;
   private _tripPattern: Int32Array | null = null;
+  private _stopZones: (string[] | null)[] | null = null;
 
-  constructor(dir: string) {
+  constructor(readonly dir: string) {
     this.j = JSON.parse(fs.readFileSync(path.join(dir, "timetable.json"), "utf8"));
     const rd = (f: string) => {
       const b = fs.readFileSync(path.join(dir, f));
@@ -105,6 +107,21 @@ export class Timetable {
 
   stationName(s: number) {
     return this.j.stations.name[this.j.stops.station[s]];
+  }
+
+  /**
+   * DOT's zone numbers for a stop from Movia's stop register (lib/stop-zones.ts), matched on first use.
+   * Undefined when the register doesn't know the stop, or data/stop-zones.json is missing.
+   */
+  stopZones(s: number): string[] | undefined {
+    if (!this._stopZones) {
+      try {
+        this._stopZones = matchStopZones(this.j.stops, JSON.parse(fs.readFileSync(path.join(this.dir, "stop-zones.json"), "utf8")));
+      } catch {
+        this._stopZones = [];
+      }
+    }
+    return this._stopZones[s] ?? undefined;
   }
 
   /** Which part of a merged hub a stop is, e.g. "Jernbanepladsen" for "Lyngby St. (Jernbanepladsen)". */

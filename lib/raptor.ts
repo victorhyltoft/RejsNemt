@@ -171,8 +171,11 @@ export function buildLeg(tt: Timetable, p: number, trip: number, bi: number, ai:
   const P = tt.j.patterns;
   const base = serviceDayStartMs(ymd);
   const ms = (v: number) => base + v * 1000;
-  const stops: { name: string; time: number }[] = [];
-  for (let i = bi; i <= ai; i++) stops.push({ name: tt.stationName(tt.stopOf(p, i)), time: ms(i === bi ? tt.dep(p, trip, i) : tt.arr(p, trip, i)) });
+  const stops: TransitLeg["stops"] = [];
+  for (let i = bi; i <= ai; i++) {
+    const s = tt.stopOf(p, i), zones = tt.stopZones(s);
+    stops.push({ name: tt.stationName(s), time: ms(i === bi ? tt.dep(p, trip, i) : tt.arr(p, trip, i)), ...(zones && { zones }) });
+  }
   return {
     type: "transit",
     route: tt.routeInfo(P.route[p]),

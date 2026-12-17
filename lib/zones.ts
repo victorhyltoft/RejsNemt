@@ -4,13 +4,25 @@ import { inPolygon } from "./geo";
  * DOT's fare zones (public/data/zones.geojson, from scripts/build-zones.ts) and which of them a trip
  * passes through and costs.
  *
- * How DOT prices a journey (dinoffentligetransport.dk, "the zone system"):
+ * How DOT prices a journey (dinoffentligetransport.dk/saadan-rejser-du/zonesystemet):
  * - Single and app tickets of 2–8 zones use rings around the start zone: a 2-zone ticket covers the start
  *   zone and its neighbours, a 3-zone ticket one ring further, and so on. The price is set by the farthest
- *   ring the route reaches, including zones it only passes through. Never fewer than 2 zones.
+ *   ring the route reaches, including zones it only passes through. Never fewer than 2 zones. A station on
+ *   a zone border starts in all its zones.
  * - Rejsekort charges the ring distance between check-in and check-out, wherever the route goes in between.
- * Estimates only: a stop right on a zone border can count as either zone ("border stops"), handled here by
- * ignoring the first and last stretch of each ride.
+ *   Taken here as the nearer of the stop's own zone and the zone the ride arrives in, which differ only at
+ *   a border stop.
+ *
+ * Which zones a ride runs in:
+ * - Ordinary buses change zone at a stop, whose sign shows the zone the bus drives into from there. So the
+ *   ride runs in the zones of the stops it leaves, but not that of the stop you get off at: a border stop can
+ *   be reached without a ticket for the next zone. These come from the stops' official numbers (`zones` on
+ *   each stop), not the map, where a bus on a border road strays across it (192 from Lyngby St. "entered"
+ *   zone 51 by the station, though all its stops are in 41, 31 and 30).
+ * - Trains, metro, letbane and R-, S- and E-buses can change zone between stops, so their zones come from
+ *   the map: what the route passes through, ignoring the first and last stretch, so that a station on a
+ *   border doesn't count the zone on the far side.
+ * A ride whose stops have no official numbers is read from the map too. Estimates only.
  */
 
 type Ring = [number, number][];
@@ -46,13 +58,13 @@ export function zoneAt(ix: ZoneIndex, lon: number, lat: number, hint?: string | 
   return ix.list.find((zn) => inside(zn, lon, lat))?.z ?? null;
 }
 
-/** Rings from `from`: 0 for the zone itself, 1 for its neighbours, and so on. */
-export function ringsFrom(ix: ZoneIndex, from: string, extra: [string, string][] = []): Map<string, number> {
+/** Rings from `from`: 0 for the zone itself (every one of them, given several), 1 for its neighbours, and so on. */
+export function ringsFrom(ix: ZoneIndex, from: string | string[], extra: [string, string][] = []): Map<string, number> {
   const nb = new Map<string, Set<string>>();
   const link = (a: string, b: string) => { if (!nb.has(a)) nb.set(a, new Set(ix.byZ.get(a)?.nb)); nb.get(a)!.add(b); };
   for (const [a, b] of extra) { link(a, b); link(b, a); }
-  const d = new Map([[from, 0]]);
-  const q = [from];
+  const q = typeof from === "string" ? [from] : [...new Set(from)];
+  const d = new Map(q.map((z) => [z, 0]));
   for (let i = 0; i < q.length; i++) {
     const x = q[i];
     for (const y of nb.get(x) ?? ix.byZ.get(x)?.nb ?? []) if (!d.has(y)) { d.set(y, d.get(x)! + 1); q.push(y); }
@@ -63,8 +75,10 @@ export function ringsFrom(ix: ZoneIndex, from: string, extra: [string, string][]
 export interface TripZones {
   /** Every zone the rides pass through, in the order first reached. */
   zones: string[];
-  start: string;
-  end: string;
+  /** Start zones: one, or two or more for a station on a zone border. */
+  start: string[];
+  /** Where the trip ends: as `start`. */
+  end: string[];
   /** Price of a single or app ticket, in zones. */
   ticket: number;
   /** Price on Rejsekort (check-in zone to check-out zone), in zones. */
@@ -95,36 +109,59 @@ function samples(line: Ring): Ring {
   return out;
 }
 
+/** A ride as the planner returns it (TransitLeg); without route or stop zones it is read from the map. */
+export type Ride = { shape: Ring; route?: { mode: string; short: string }; stops?: { name?: string; zones?: string[] }[] };
+
+/** Ordinary buses change zone at stops. R-, S- and E-buses, like trains, can change between them. */
+const changesAtStops = (r: Ride) => r.route?.mode === "bus" && !/[RSE]$/.test(r.route.short);
+/** Rejseplanen's timing points ("Via - Nybrovej"): passed without stopping, so no sign and no zone. */
+const isVia = (name?: string) => /^Via - /.test(name ?? "");
+
 /**
  * The zones a trip's rides pass through and what it costs. Walking is free, so only the rides count.
  * Null when the trip has no rides or starts or ends outside DOT's zones (e.g. Odense or Malmö).
  */
-export function tripZones(ix: ZoneIndex, rides: { shape: Ring }[]): TripZones | null {
+export function tripZones(ix: ZoneIndex, rides: Ride[]): TripZones | null {
   const seq: string[] = [];
-  let first: string | null = null, last: string | null = null, hint: string | null = null;
+  const add = (z: string) => seq[seq.length - 1] !== z && seq.push(z);
+  let start: string[] = [], end: string[] = [], hint: string | null = null;
   for (let n = 0; n < rides.length; n++) {
-    const pts = samples(rides[n].shape);
-    for (let i = 0; i < pts.length; i++) {
-      const z = zoneAt(ix, pts[i][0], pts[i][1], hint);
-      if (n === 0 && i === 0) first = z;
-      if (n === rides.length - 1 && i === pts.length - 1) last = z;
-      if (!z) continue; // over water between zones, or outside DOT's area
-      hint = z;
-      if (seq[seq.length - 1] !== z) seq.push(z);
+    const r = rides[n];
+    // Official numbers the map knows (rings need the zone's neighbours), per stop from boarding to alighting.
+    const stops = r.stops ?? [];
+    const off = stops.map((s) => (s.zones ?? []).filter((z) => ix.byZ.has(z)));
+    const map = samples(r.shape).map(([lon, lat]) => {
+      const z = zoneAt(ix, lon, lat, hint);
+      if (z) hint = z;
+      return z; // null over water between zones, or outside DOT's area
+    });
+    // The zones of the stops the bus leaves from; the last of them is the zone it arrives in.
+    const left = off.slice(0, -1).filter((_, i) => !isVia(stops[i].name));
+    let arriving: string[];
+    if (changesAtStops(r) && left.length && left.every((zs) => zs.length)) {
+      left.forEach((zs) => zs.forEach(add));
+      arriving = left[left.length - 1];
+    } else {
+      map.forEach((z) => z && add(z));
+      arriving = map[map.length - 1] ? [map[map.length - 1]!] : [];
     }
+    if (n === 0) start = off[0]?.length ? off[0] : map[0] ? [map[0]] : [];
+    // Getting off at a border stop doesn't need the zone beyond it, so the trip ends in either.
+    if (n === rides.length - 1) end = [...new Set([...(off[off.length - 1] ?? []), ...arriving])];
   }
-  if (!first || !last || !seq.length) return null;
+  if (!start.length || !end.length || !seq.length) return null;
   // The route itself shows which zones connect across water (bridges, ferries), which the map can't.
   const hops = seq.slice(1).map((z, i) => [seq[i], z] as [string, string]);
-  const rings = ringsFrom(ix, first, hops);
+  const rings = ringsFrom(ix, start, hops);
   const zones = [...new Set(seq)];
   const far = Math.max(...zones.map((z) => rings.get(z) ?? Infinity));
+  const to = Math.min(...end.map((z) => rings.get(z) ?? Infinity));
   const price = (r: number) => Math.max(2, r + 1);
   return {
     zones,
-    start: first,
-    end: last,
+    start,
+    end,
     ticket: Number.isFinite(far) ? price(far) : Math.max(2, zones.length),
-    rejsekort: price(rings.get(last) ?? zones.length - 1),
+    rejsekort: price(Number.isFinite(to) ? to : zones.length - 1),
   };
 }

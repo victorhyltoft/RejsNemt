@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import polylabel from "polylabel";
 import { simplify } from "../lib/geo";
+import type { StopZonesJson } from "../lib/stop-zones";
 
 /**
  * Fetches DOT's fare zones east of Storebælt from Movia's public ArcGIS layer and writes
@@ -9,17 +10,25 @@ import { simplify } from "../lib/geo";
  * name and its neighbouring zones (for DOT's ring pricing), plus one label point per zone. Zones whose
  * validity dates (existsfrom/existsupto, yyyymmdd) don't cover today are left out.
  *
+ * Also writes data/stop-zones.json, the zone number of every stop and station in Movia's stop register, for
+ * fares (lib/stop-zones.ts): the polygons alone can't say which side of a zone border a stop counts as.
+ *
  *   tsx scripts/build-zones.ts               # download and rebuild
- *   tsx scripts/build-zones.ts --if-missing  # only when the file is missing or older than 30 days
+ *   tsx scripts/build-zones.ts --if-missing  # only the files that are missing or older than 30 days
  *   tsx scripts/build-zones.ts --file x.geojson
  *
- * A failed download only warns, so the app still builds: the map then says the zones are missing.
+ * A failed download only warns, so the app still builds: the map then says the zones are missing, and fares
+ * count zones from the polygons alone.
  */
 
 const OUT = path.join(process.cwd(), "public", "data", "zones.geojson");
 const DEFAULT_URL =
   "https://geoservices.moviatrafik.dk/arcgis/rest/services/Hosted/Takstzoner/FeatureServer/0/query" +
   "?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson";
+const STOPS_OUT = path.join(process.cwd(), "data", "stop-zones.json");
+const STOP_LAYERS = "https://geoservices.moviatrafik.dk/arcgis/rest/services/WebGIS/bus_webGIS/MapServer";
+const STOPS_URL = `${STOP_LAYERS}/1/query?where=1%3D1&outFields=StopNr,TariffZoneNr,ExistsFrom,ExistsUpTo&returnGeometry=true&outSR=4326&f=geojson`;
+const STATIONS_URL = `${STOP_LAYERS}/2/query?where=1%3D1&outFields=Name,Takstzone&returnGeometry=true&outSR=4326&f=geojson`;
 const MAX_AGE_DAYS = 30;
 /** Douglas–Peucker tolerance in degrees (~5–9 m), the same as the rail lines on the map. */
 const TOLERANCE = 0.00008;
@@ -36,15 +45,27 @@ const argVal = (k: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
+/** Movia's server now and then drops a request ("fetch failed"), so try three times before giving up. */
+async function fetchJson(url: string, tries = 3): Promise<any> {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Download failed: ${res.status}`);
+      return await res.json();
+    } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((ok) => setTimeout(ok, 2000 * i));
+    }
+  }
+}
+
 async function download(url: string): Promise<Feature[]> {
   const out: Feature[] = [];
   // ArcGIS caps one answer at its maxRecordCount and says so; page on with resultOffset.
   for (let page = 0; page < 50; page++) {
     const u = out.length ? `${url}&resultOffset=${out.length}` : url;
     console.log(`Downloading ${u}`);
-    const res = await fetch(u);
-    if (!res.ok) throw new Error(`Download failed: ${res.status}`);
-    const j = await res.json();
+    const j = await fetchJson(u);
     if (j.error) throw new Error(`ArcGIS error: ${JSON.stringify(j.error)}`);
     const feats = (j.features || []) as Feature[];
     out.push(...feats);
@@ -53,12 +74,15 @@ async function download(url: string): Promise<Feature[]> {
   return out;
 }
 
+/** A zone number as the map writes it: "041" is zone 41. */
+const zoneNr = (v: unknown) => String(v ?? "").trim().replace(/^0+(?=\d)/, "");
+
 /** The zone number, whichever name the layer gives the field (Movia's is "businesske"). */
 function zoneOf(p: Record<string, unknown>): string {
   for (const k of ["businesske", "businesskey", "zone", "zoneid", "zone_id", "zonenr", "shortname"]) {
     const hit = Object.keys(p).find((x) => x.toLowerCase() === k);
-    const v = hit ? String(p[hit] ?? "").trim() : "";
-    if (v) return v.replace(/^0+(?=\d)/, "");
+    const v = hit ? zoneNr(p[hit]) : "";
+    if (v) return v;
   }
   return "";
 }
@@ -123,13 +147,21 @@ function neighbours(zones: { z: string; parts: Poly[] }[]) {
 }
 
 async function main() {
-  if (args.includes("--if-missing") && fs.existsSync(OUT)) {
-    const age = (Date.now() - fs.statSync(OUT).mtimeMs) / 864e5;
-    if (age < MAX_AGE_DAYS || process.env.ZONES_SKIP === "1") {
-      console.log(`Zones are ${age.toFixed(1)} days old, keeping them.`);
-      return;
-    }
-  }
+  // With --if-missing, each file is kept while it's younger than MAX_AGE_DAYS (or always, with ZONES_SKIP=1).
+  const keep = (f: string, what: string) => {
+    if (!args.includes("--if-missing") || !fs.existsSync(f)) return false;
+    const age = (Date.now() - fs.statSync(f).mtimeMs) / 864e5;
+    if (age >= MAX_AGE_DAYS && process.env.ZONES_SKIP !== "1") return false;
+    console.log(`${what} ${age.toFixed(1)} days old, keeping them.`);
+    return true;
+  };
+  if (!keep(OUT, "Zones are")) await writeZones();
+  if (!keep(STOPS_OUT, "Stop zones are")) await writeStopZones();
+}
+
+const today = () => +new Date().toISOString().slice(0, 10).replace(/-/g, "");
+
+async function writeZones() {
   const file = argVal("--file");
   const source = file ? path.basename(file) : process.env.ZONES_URL || DEFAULT_URL;
   let raw: Feature[];
@@ -141,10 +173,9 @@ async function main() {
   }
 
   const byZone = new Map<string, { z: string; n: string; s: string; parts: Poly[] }>();
-  const today = +new Date().toISOString().slice(0, 10).replace(/-/g, "");
   let skipped = 0, expired = 0;
   for (const f of raw) {
-    if (!current(f.properties || {}, today)) { expired++; continue; }
+    if (!current(f.properties || {}, today())) { expired++; continue; }
     const z = zoneOf(f.properties || {});
     const parts = polysOf(f.geometry);
     if (!z || !parts.length) { skipped++; continue; }
@@ -180,6 +211,37 @@ async function main() {
   fs.writeFileSync(OUT, JSON.stringify({ type: "FeatureCollection", source, generatedAt: new Date().toISOString(), features: [...areas, ...labels] }));
   const lonely = zones.filter((_, i) => !adj[i].size).map((z) => z.z);
   console.log(`Wrote ${areas.length} fare zones (${(fs.statSync(OUT).size / 1e6).toFixed(2)} MB)${lonely.length ? `; without a land neighbour: ${lonely.join(", ")}` : ""}`);
+}
+
+/** Every current stop's and station's zone number, from Movia's stop register. */
+async function writeStopZones() {
+  let stops: Feature[], stations: Feature[];
+  try {
+    [stops, stations] = await Promise.all([download(STOPS_URL), download(STATIONS_URL)]);
+  } catch (e) {
+    console.warn(`warning: could not get the stops' zone numbers (${(e as Error).message}). ${fs.existsSync(STOPS_OUT) ? "Keeping the old file." : "Fares will count zones from the map alone."}`);
+    return;
+  }
+  const lower = (p: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(p || {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const at = (f: Feature): [number, number] | null =>
+    f.geometry?.type === "Point" ? [+f.geometry.coordinates[1].toFixed(5), +f.geometry.coordinates[0].toFixed(5)] : null;
+  const out: StopZonesJson = { generatedAt: new Date().toISOString(), source: STOP_LAYERS, stops: [], stations: [] };
+  for (const f of stops) {
+    const p = lower(f.properties), ll = at(f), nr = String(p.stopnr ?? "").trim(), z = zoneNr(p.tariffzonenr);
+    if (ll && nr && z && current(p, today())) out.stops.push([nr, ll[0], ll[1], z]);
+  }
+  for (const f of stations) {
+    const p = lower(f.properties), ll = at(f), n = String(p.name ?? "").trim();
+    const zs = String(p.takstzone ?? "").split(/[,;\s]+/).map(zoneNr).filter(Boolean);
+    if (ll && n && zs.length) out.stations.push([n, ll[0], ll[1], zs]);
+  }
+  if (!out.stops.length) {
+    console.warn(`warning: the stop register returned no stops. ${fs.existsSync(STOPS_OUT) ? "Keeping the old file." : "Fares will count zones from the map alone."}`);
+    return;
+  }
+  fs.mkdirSync(path.dirname(STOPS_OUT), { recursive: true });
+  fs.writeFileSync(STOPS_OUT, JSON.stringify(out));
+  console.log(`Wrote the zone numbers of ${out.stops.length} stops and ${out.stations.length} stations (${(fs.statSync(STOPS_OUT).size / 1e6).toFixed(2)} MB)`);
 }
 
 main().catch((e) => {

@@ -29,7 +29,11 @@ export interface TransitLeg {
   to: StopRef;
   dep: number;
   arr: number;
-  stops: { name: string; time: number }[];
+  /**
+   * The stops from boarding to alighting. `zones` is the stop's number in DOT's zone system: one for a bus
+   * stop (the zone the bus drives into from there), two for a station on a zone border. Absent if unknown.
+   */
+  stops: { name: string; time: number; zones?: string[] }[];
   shape: [number, number][];
 }
 
