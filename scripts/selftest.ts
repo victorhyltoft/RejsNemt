@@ -19,7 +19,7 @@ const check = (ok: boolean, msg: string) => { console.log(`${ok ? "ok  " : "FAIL
 
 const day = toLocal(Date.now() + 864e5).ymd;
 const t8 = localToMs(day, 8 * 3600);
-const r = plan(tt, { from: st("Lyngby"), to: st("Lufthavnen", "CPH Lufthavn"), timeMs: t8 });
+const r = plan(tt, { from: st("Lyngby"), to: st("Lufthavnen", "CPH Lufthavn", "Københavns Lufthavn"), timeMs: t8 });
 check(r.length >= 3, `plan Lyngby→Lufthavnen returns ${r.length} options`);
 check(r.every((i) => i.dep >= t8 - 60e3), "all options depart after requested time");
 const ra = plan(tt, { from: st("Holte"), to: st("Kongens Nytorv"), timeMs: t8, arriveBy: true });
@@ -36,8 +36,11 @@ if (ly >= 0) {
   const where = departures(tt, ly, t8, 120, 400).find((x) => x.route.mode === "bus")?.where;
   check(where === "Jernbanepladsen", `bus departures say where in the hub they leave from (${where})`);
   check(tt.j.stations.name.filter((n) => n.startsWith("Hovedgaden")).length > 1, "bus-only stops with similar names are not merged");
-  const cph = new Set(departures(tt, st("CPH Lufthavn"), t8, 120, 400).map((x) => x.route.mode));
+  const cph = new Set(departures(tt, st("CPH Lufthavn", "Københavns Lufthavn"), t8, 120, 400).map((x) => x.route.mode));
   check(cph.has("tog") && cph.has("metro"), `CPH Lufthavn joins the train station and the Metro (${[...cph].join(", ")})`);
+  // Merging rail stations by distance (the feed renames them) must not swallow neighbours 330 m+ apart.
+  const apart = ["Lyngby Centrum", "Lyngby Lokal St.", "Herlev Bymidte", "Vesterport St."].filter((n) => !tt.j.stations.name.includes(n));
+  check(!apart.length, `nearby but separate rail stations stay apart (${apart.length ? `missing: ${apart.join(", ")}` : "Lyngby Centrum, Lyngby Lokal St., Herlev Bymidte, Vesterport St."})`);
 }
 
 const vs = vehicles(tt, [12.5, 55.64, 12.62, 55.72], t8);
