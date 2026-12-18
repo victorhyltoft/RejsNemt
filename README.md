@@ -43,7 +43,30 @@ pnpm zones                 # re-download the fare zones (otherwise refreshed whe
 pnpm test                  # planner, vehicle position and fare zone checks
 ```
 
-`/api/status` shows the timetable date range and today's API call count.
+`/api/status` shows the timetable date range and today's API call count (or the SIRI-ET feed's figures).
+
+## Live delays from the SIRI-ET feed (local server only)
+
+Rejseplanen publishes every operator's live predictions and cancellations as SIRI-ET on Vejdirektoratet's
+[Dataudveksleren](https://du-portal-ui.dataudveksler.app.vd.dk/), free and without the API key. It arrives as an
+Azure Service Bus stream (AMQP) that something must stay connected to, so it works with `pnpm dev` or `pnpm start`
+on your own machine, not on Vercel (the listener never starts there).
+
+1. Log in to Dataudveksleren with MitID. Under Profil → Servicekonti, create a service account and keep its password:
+   it can't be recovered.
+2. Subscribe the service account to the realtime datasets you want: "Realtime data for Movia" (788),
+   "DSB S-trains" (801), "DSB" (785), "Lokaltog on Zealand" (799) and "Öresundståg and Skånetrafiken" (800).
+   Each subscription shows a Tenant ID, a Service Account ID and an AMQP URL. There is no feed for the Metro
+   or the Letbane.
+3. Put them in `.env.local` (see `.env.example`): `SIRI_TENANT_ID`, `SIRI_CLIENT_ID` (the service account ID),
+   `SIRI_CLIENT_SECRET` (its password) and `SIRI_URLS` (the AMQP URLs, comma-separated).
+4. `pnpm siri:check -- 15` listens for 15 minutes and reports messages per feed, how many journeys were
+   matched to a timetable trip, and how close the predictions came to the actual times, next to the timetable.
+5. `pnpm dev`: the server log prints a `[siri]` line a minute, and `/api/status` shows the same figures.
+
+`lib/siri.ts` matches a feed journey to a timetable trip by stop number, scheduled time and line, and gives a
+departure the delay at its own stop. A trip the feed has no prediction for stays "Planlagt", never "Til tiden".
+Messages wait on the subscription while the server is off, so a restart catches up (up to three hours back).
 
 ## When the Rejseplanen key arrives
 

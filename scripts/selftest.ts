@@ -10,6 +10,9 @@ import fs from "node:fs";
 import type { NetworkJson } from "../lib/format";
 import type { TransitLeg } from "../lib/types";
 import { fareFor } from "../lib/fares";
+import { ingestSiri, resetSiri, siriRt, siriStore } from "../lib/siri";
+import { parseSiriUrl } from "../lib/siri-listen";
+import { serviceDayStartMs } from "../lib/time";
 
 const tt = timetable();
 // The sample feed says "Lyngby", the real one "Lyngby St.".
@@ -171,6 +174,101 @@ if (fs.existsSync(zonesFile)) {
   check(f(2, "20261219", 8).offPeak && f(2, "20261216", 6.9).offPeak && !f(2, "20261216", 7.5).offPeak && !f(2, "20261216", 16).offPeak, "off-peak: Saturdays, and weekdays before 07, not 07:30 or 16:00");
   check(f(2, "20261225", 8).offPeak && f(2, "20270325", 8).offPeak && f(2, "20270517", 8).offPeak && !f(2, "20270323", 8).offPeak, "public holidays are off-peak (Christmas, Maundy Thursday and Whit Monday 2027)");
   check(f(1, "20261216", 8).single === 24 && f(40, "20261216", 8).single === 172, "fewer than 2 zones costs 2, more than 30 costs 30");
+}
+
+// SIRI-ET (lib/siri.ts): feed journeys matched to timetable trips, the delay at a stop, predictions scored.
+{
+  const dayIx = tt.dayIndex(day);
+  const P = tt.j.patterns;
+  const find = (ok: (p: number) => boolean) => {
+    for (let p = 0; p < P.route.length; p++) {
+      if (!ok(p)) continue;
+      for (let t = 0; t < P.nTrips[p]; t++) if (tt.active(tt.serviceOf(p, t), dayIx)) return { p, t };
+    }
+    return null;
+  };
+  const bus = find((p) => tt.j.routes.mode[P.route[p]] === "bus" && P.nStops[p] >= 12);
+  const iso = (secs: number) => new Date(serviceDayStartMs(day) + secs * 1000).toISOString();
+  const frame = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`;
+  const doc = (journeys: string) => `<Siri xmlns="http://www.siri.org.uk/siri" version="2.0"><ServiceDelivery><ProducerRef>RKRP_RTH</ProducerRef><EstimatedTimetableDelivery><EstimatedJourneyVersionFrame>${journeys}</EstimatedJourneyVersionFrame></EstimatedTimetableDelivery></ServiceDelivery></Siri>`;
+  const mk = (x: { p: number; t: number }) => {
+    const stop = (i: number) => tt.j.stops.id[tt.stopOf(x.p, i)].replace(/^0+/, "");
+    const call = (i: number, delay?: number, tag = "Estimated") => {
+      const a = tt.dep(x.p, x.t, i);
+      const real = delay === undefined ? "" : tag === "Recorded" ? `<ActualDepartureTime>${iso(a + delay)}</ActualDepartureTime>` : `<ExpectedDepartureTime>${iso(a + delay)}</ExpectedDepartureTime>`;
+      return `<${tag}Call><StopPointRef>${stop(i)}</StopPointRef><AimedDepartureTime>${iso(a)}</AimedDepartureTime>${real}</${tag}Call>`;
+    };
+    const journey = (o: { line: string; published?: string; ref?: string; at: number; est?: string; rec?: string; extra?: string }) =>
+      `<EstimatedVehicleJourney><RecordedAtTime>${iso(o.at)}</RecordedAtTime><LineRef>${o.line}</LineRef><FramedVehicleJourneyRef><DataFrameRef>${frame}</DataFrameRef><DatedVehicleJourneyRef>${o.ref ?? "J1"}</DatedVehicleJourneyRef></FramedVehicleJourneyRef><PublishedLineName>${o.published ?? o.line}</PublishedLineName><Monitored>true</Monitored>${o.extra ?? ""}${o.rec ? `<RecordedCalls>${o.rec}</RecordedCalls>` : ""}${o.est ? `<EstimatedCalls>${o.est}</EstimatedCalls>` : ""}<IsCompleteStopSequence>false</IsCompleteStopSequence></EstimatedVehicleJourney>`;
+    return { id: tt.j.trips.id[tt.tripGlobal(x.p, x.t)], short: tt.j.routes.short[P.route[x.p]], dep: (i: number) => tt.dep(x.p, x.t, i), stop, call, journey };
+  };
+  check(!!bus, "found a bus trip running tomorrow for the SIRI-ET checks");
+  if (bus) {
+    const b = mk(bus);
+    const ms = (secs: number) => serviceDayStartMs(day) + secs * 1000;
+    const t0 = b.dep(2) - 900;
+    resetSiri();
+    ingestSiri(doc(b.journey({ line: b.short, at: t0, est: b.call(3, 180) + b.call(4, 180) + b.call(8, 120) })), "t-distribution-788", ms(t0));
+    const at5 = siriRt(tt, b.id, day, ms(t0), 5);
+    check(at5?.source === "siri" && at5.delay === 180, `a bus is matched to its trip by stop and time, and a stop without a prediction takes the one before it (${at5?.delay})`);
+    check(siriRt(tt, b.id, day, ms(t0), 1)?.delay === 180, "a stop before every prediction takes the first one after it");
+    ingestSiri(doc(b.journey({ line: b.short, at: t0 + 60, est: b.call(4, 300) + b.call(6, 240) })), "t-distribution-788", ms(t0 + 60));
+    check(siriRt(tt, b.id, day, ms(t0 + 60), 5)?.delay === 300 && siriRt(tt, b.id, day, ms(t0 + 60), 6)?.delay === 240, "a later message's calls are merged into what was known");
+    ingestSiri(doc(b.journey({ line: b.short, at: b.dep(8) + 200, rec: b.call(8, 180, "Recorded") })), "t-distribution-788", ms(b.dep(8) + 200));
+    const acc = siriStore().stats.accuracy["t-distribution-788"];
+    check(acc?.p5?.n === 1 && acc.p5.within1 === 1 && acc.timetable?.n === 1 && acc.timetable.within2 === 0, "a passed call scores the prediction made 5 min ahead (+2 min vs +3 min actual) against the timetable");
+
+    resetSiri();
+    ingestSiri(doc(b.journey({ line: "999X", at: t0, est: b.call(3, 180) + b.call(4, 180) })), "t", ms(t0));
+    check(siriRt(tt, b.id, day, ms(t0), 5) === undefined, "a journey of another line at the same stop and time is not the trip");
+    resetSiri();
+    ingestSiri(doc(b.journey({ line: b.short, at: t0, est: b.call(3) + b.call(4) })), "t", ms(t0));
+    check(siriRt(tt, b.id, day, ms(t0), 5) === undefined, "calls without a predicted time leave the trip scheduled, not on time");
+    resetSiri();
+    ingestSiri(doc(b.journey({ line: b.short, at: t0, est: b.call(3, 60), extra: "<Cancellation>true</Cancellation>" })), "t", ms(t0));
+    check(siriRt(tt, b.id, day, ms(t0), 5)?.cancelled === true, "a cancelled journey cancels the trip");
+    resetSiri();
+    ingestSiri(doc(b.journey({ line: b.short, at: t0, est: b.call(3, 240), extra: "<PredictionInaccurate>true</PredictionInaccurate>" })), "t", ms(t0));
+    check(siriRt(tt, b.id, day, ms(t0), 5)?.uncertain === true, "a prediction the operator marks inaccurate is flagged uncertain");
+
+    // Movia's "999999-" refs, as seen in the feed: the same trip under a new ref every 10-20 s, the old ref
+    // withdrawn (no times) at the same RecordedAtTime, before or after the new one arrives.
+    const M = "t-distribution-788";
+    const est = (d?: number) => b.call(3, d) + b.call(4, d) + b.call(8, d);
+    const send = (at: number, ...js: string[]) => ingestSiri(doc(js.join("")), M, ms(at));
+    resetSiri();
+    send(t0, b.journey({ line: b.short, ref: "999999-1", at: t0, est: est(120) }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-1", at: t0 + 15, est: est() }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-2", at: t0 + 15, est: est(240) }));
+    send(t0 + 30, b.journey({ line: b.short, ref: "999999-3", at: t0 + 30, est: est(300) }), b.journey({ line: b.short, ref: "999999-2", at: t0 + 30, est: est() }));
+    check(siriRt(tt, b.id, day, ms(t0 + 30), 5)?.delay === 300 && siriStore().journeys.size === 1, "a trip that changes ref every few seconds stays one journey, with the newest prediction, whichever order the withdrawal comes in");
+    send(b.dep(8) + 300, b.journey({ line: b.short, ref: "999999-9", at: b.dep(8) + 300, rec: b.call(3, 290, "Recorded") + b.call(4, 295, "Recorded") + b.call(8, 300, "Recorded") }));
+    const acc10 = siriStore().stats.accuracy[M]?.p10;
+    check(acc10?.n === 3 && acc10.within1 === 3, `predictions made 10 min ahead under one ref are scored when the calls pass under another (${acc10?.n})`);
+    resetSiri();
+    send(t0, b.journey({ line: b.short, ref: "999999-1", at: t0, est: est(120) }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-1", at: t0 + 15, est: est() }));
+    check(siriRt(tt, b.id, day, ms(t0 + 15), 5) === undefined, "a trip whose predictions are withdrawn with no replacement goes back to scheduled");
+    resetSiri();
+    const before = `<EstimatedCall><StopPointRef>${b.stop(0)}</StopPointRef><AimedArrivalTime>${iso(b.dep(0) - 900)}</AimedArrivalTime><ExpectedArrivalTime>${iso(b.dep(0) - 840)}</ExpectedArrivalTime></EstimatedCall>`;
+    send(t0, b.journey({ line: b.short, ref: "prev", at: t0, est: before + b.call(0, 60) }));
+    check(siriRt(tt, b.id, day, ms(t0), 0) === undefined, "a journey sharing only one call with the trip (the previous trip ending where it starts) is not the trip");
+  }
+  const re = find((p) => tt.j.routes.mode[P.route[p]] === "tog" && tt.j.routes.short[P.route[p]] === "RE" && P.nStops[p] >= 4);
+  if (re) {
+    const r = mk(re);
+    const t0 = r.dep(0) - 600, ms = serviceDayStartMs(day) + t0 * 1000;
+    resetSiri();
+    ingestSiri(doc(r.journey({ line: "1234", published: "Re 1234", at: t0, est: r.call(1, 120) })), "t", ms);
+    check(siriRt(tt, r.id, day, ms, 1)?.delay === 120, "a DSB train (line = train number) is matched through its product, Re = RE");
+    resetSiri();
+    ingestSiri(doc(r.journey({ line: "1234", published: "Tog 1234", at: t0, est: r.call(1, 120) })), "t", ms);
+    check(siriRt(tt, r.id, day, ms, 1) === undefined, "a train of an unknown product needs two shared calls");
+  }
+  resetSiri();
+  const u = parseSiriUrl("amqps://sb-duvproddistribution.servicebus.windows.net/t-distribution-788/abc-123");
+  const u2 = parseSiriUrl("amqps://sb-duvproddistribution.servicebus.windows.net/t-distribution-801/subscriptions/abc");
+  check(u?.host === "sb-duvproddistribution.servicebus.windows.net" && u.topic === "t-distribution-788" && u.subscription === "abc-123" && u2?.subscription === "abc", "AMQP URLs from the portal are split into namespace, topic and subscription");
 }
 
 process.exit(fail ? 1 : 0);

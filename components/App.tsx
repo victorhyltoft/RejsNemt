@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NetworkJson } from "@/lib/format";
 import type { Departure, Itinerary, Realtime, TransitLeg } from "@/lib/types";
 import { MODE_LABEL, type Mode } from "@/lib/modes";
-import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, loadZones, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, stationKm, rtStatus, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
-import { RtIcon } from "./RtIcon";
+import { api, distKm, distTxt, dur, findStation, fmt, ld, loadNetwork, loadZones, localFromMs, localParam, locate, mins, nearby, placeName, rtKey, stationKm, searchStations, sv, until, walkTxt, type Place, type Station } from "@/lib/client";
+import { RtBadge, RtIcon } from "./RtIcon";
 import { Icon, modeIcon } from "./Icons";
 import { LineBadge } from "./LineBadge";
 import { LegAlternatives, type AltOption } from "./LegAlternatives";
@@ -668,7 +668,6 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
             const r = p.rt[rtKey(l.tripId, l.serviceDate)];
             const dl = r?.delay ?? 0;
             const c = l.route.color;
-            const st = rtStatus(r);
             const mids = l.stops.slice(1, -1);
             const isLast = k === legs.length - 1 || legs.slice(k + 1).every((x) => x.type === "walk" && x.from.station === x.to.station);
             return (
@@ -682,7 +681,7 @@ function Detail(p: { it: Itinerary; from: Ref; to: Ref; rt: Record<string, Realt
                   <div /><div className="nd"><span className="rail" style={{ background: c }} /></div>
                   <div className="info">
                     <div className="ln"><LineBadge r={l.route} onClick={() => p.onLine({ pattern: l.pattern, tripId: l.tripId, date: l.serviceDate })} /><span className="ii"><Icon name={modeIcon(l.route.mode)} />{MODE_LABEL[l.route.mode]} mod {l.headsign}</span></div>
-                    <div className={"rtline " + st.cls}><RtIcon rt={r} sm />{st.label}{r?.source === "mock" ? " (demo)" : ""}</div>
+                    <RtBadge rt={r} variant="line" suffix={r?.source === "mock" ? " (demo)" : ""} />
                     <button className={"tog" + (open[k] ? " open" : "")} onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>
                       {mids.length ? `${mids.length} stop · ` : ""}{dur(mins(l.dep, l.arr))} {!!mids.length && <Icon name="down" />}
                     </button>
@@ -750,7 +749,7 @@ function Deps(p: { board: Ref; bmode: "all" | Mode; onLine: OpenLine; onMode: (m
   // A remembered filter for a mode this station doesn't have would hide everything.
   const bmode = p.bmode !== "all" && deps?.length && !modes.includes(p.bmode) ? "all" : p.bmode;
   const list = (deps || []).filter((d) => (bmode === "all" || d.route.mode === bmode) && d.time + (d.rt?.delay ?? 0) * 1000 > now - 60e3).sort((a, b) => a.time + (a.rt?.delay ?? 0) * 1000 - b.time - (b.rt?.delay ?? 0) * 1000).slice(0, 30);
-  const live = (deps || []).some((d) => d.rt?.source === "api");
+  const live = (deps || []).some((d) => d.rt && d.rt.source !== "mock");
   return (
     <>
       <div className="top"><div><div className="hello">{live ? <><span className="pulse" />Live-data</> : "Fra køreplanen"}</div><h1>Afgange</h1></div></div>

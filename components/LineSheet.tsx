@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import type { NetworkJson } from "@/lib/format";
 import type { PatternGeo, RouteRef, VehicleTrip } from "@/lib/types";
 import { MODE_LABEL } from "@/lib/modes";
-import { api, fmt, rtStatus } from "@/lib/client";
+import { api, fmt } from "@/lib/client";
 import { positionAt } from "@/lib/vehicle-position";
 import { Icon, modeIcon } from "./Icons";
 import { LineBadge } from "./LineBadge";
-import { RtIcon } from "./RtIcon";
+import { RtBadge } from "./RtIcon";
 
 const LiveMap = dynamic(() => import("./LiveMap"), { ssr: false, loading: () => <div className="map skeleton" /> });
 
@@ -81,7 +81,7 @@ export default function LineSheet({ net, theme, q, onClose }: { net: NetworkJson
           {data && (
             <div className="sub-info ii">
               <span className="pulse" />{live ? `${live} ${live === 1 ? "afgang" : "afgange"} kører på strækningen lige nu` : "Ingen afgange kører lige nu"}
-              {showTrip && <span className={"tag " + (delay >= 60 ? "warn" : "")} style={{ marginLeft: "auto" }}><RtIcon rt={showTrip.rt} sm />{rtStatus(showTrip.rt).label}</span>}
+              {showTrip && <RtBadge rt={showTrip.rt} style={{ marginLeft: "auto" }} />}
             </div>
           )}
           {geo && (
