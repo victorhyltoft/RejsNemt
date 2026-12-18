@@ -161,7 +161,7 @@ if (fs.existsSync(zonesFile)) {
   check(m[4] === null, "a stop named after a station nearby doesn't get its zones (Lyngby Hovedgade)");
 }
 
-// Fares (lib/fares.ts): DOT's 2026 adult prices and Rejsekort's 20 % off-peak discount.
+// Fares (lib/fares.ts): DOT's 2027 adult prices and Rejsekort's 20 % off-peak discount.
 {
   const f = (z: number, ymd: string, h: number) => fareFor(z, z, localToMs(ymd, h * 3600));
   const wed = f(3, "20261216", 8);

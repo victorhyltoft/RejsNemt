@@ -2,11 +2,12 @@ import { toLocal } from "./time";
 
 /**
  * DOT's adult fares east of Storebælt, by number of zones (index = zones, 2–30).
- * Sources, both valid from January 2026 (update them every January):
- * - Single and app tickets: DOT "Takstblad 2026", Enkeltbilletter – Voksen (valid from 18.01.2026). 2–8 zones
+ * Sources (check them every January, when DOT's prices change):
+ * - Single and app tickets: DOT "Takstblad 2027", Enkeltbillet – voksen (valid from 17.01.2027). 2–8 zones
  *   are sold as ring tickets, which is what lib/zones.ts counts; 9+ zones as relation tickets.
- * - Rejsekort: DOT "Takstblad 2026", Rejsekort normalpris – voksen, which matches Rejsekort's own price list
+ * - Rejsekort: DOT "Takstblad 2027", Rejsekort normalpris – voksen, which matches Rejsekort's own price list
  *   (Prisblad 2601a, Bilag 2, "Sjælland – (Øst for Storebælt) / Hovedstadsområdet").
+ *   Both tables are unchanged from 2026 (DOT kept single and Rejsekort prices; only commuter and pensioner cards rose).
  * - Rejsekort off-peak ("Tidsrabat", Prisblad Bilag 5): 20 % off when the journey starts 11–13 or 18–07,
  *   or on Saturdays, Sundays and public holidays. Rejsekort app and Basiskort judge it by when the first ride
  *   starts.
