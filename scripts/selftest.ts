@@ -1,12 +1,14 @@
 import { timetable } from "../lib/timetable";
-import { plan } from "../lib/raptor";
-import { departures, patternGeo, vehicles } from "../lib/schedule";
+import { buildLeg, plan } from "../lib/raptor";
+import { departures, directDepartures, patternGeo, vehicles } from "../lib/schedule";
 import { positionAt } from "../lib/vehicle-position";
 import { localToMs, toLocal } from "../lib/time";
 import { inPolygon } from "../lib/geo";
 import { ringsFrom, tripZones, zoneIndex } from "../lib/zones";
+import { matchStopZones } from "../lib/stop-zones";
 import fs from "node:fs";
 import type { NetworkJson } from "../lib/format";
+import type { TransitLeg } from "../lib/types";
 import { fareFor } from "../lib/fares";
 
 const tt = timetable();
@@ -102,13 +104,61 @@ if (fs.existsSync(zonesFile)) {
   const cph = ["Københavns Lufthavn", "CPH Lufthavn"].find((n) => st(n) >= 0);
   if (cph) check(at(cph) === "4", `${cph} is in zone 4, "Lufthavnen, Tårnby og Dragør" (${at(cph)})`);
   // A trip's zones and price: city centre to the airport is the well-known 3-zone fare; within zone 1 it's the 2-zone minimum.
-  const rides = (it: (typeof r)[number]) => it.legs.filter((l) => l.type === "transit") as { shape: [number, number][] }[];
+  const rides = (it: (typeof r)[number]) => it.legs.filter((l): l is TransitLeg => l.type === "transit");
   if (cph) {
     const air = plan(tt, { from: st("Nørreport"), to: st(cph), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
-    check(air.length > 0 && air.every((z) => z?.ticket === 3 && z.start === "1" && z.end === "4"), `Nørreport → ${cph} costs 3 zones (${air.map((z) => `${z?.zones.join(">")}=${z?.ticket}`).join(", ")})`);
+    check(air.length > 0 && air.every((z) => z?.ticket === 3 && z.start.join() === "1" && z.end.join() === "4"), `Nørreport → ${cph} costs 3 zones (${air.map((z) => `${z?.zones.join(">")}=${z?.ticket}`).join(", ")})`);
   }
   const city = plan(tt, { from: st("Nørreport"), to: st("Kongens Nytorv"), timeMs: t8 }).map((it) => tripZones(ix, rides(it)));
   check(city.length > 0 && city.every((z) => z?.ticket === 2 && z.zones.join() === "1"), `Nørreport → Kongens Nytorv stays in zone 1 and costs the 2-zone minimum (${city.map((z) => z?.ticket).join(", ")})`);
+  // DOT's own example of ring zones (dinoffentligetransport.dk/saadan-rejser-du/zonesystemet): by S-tog via
+  // København H, Svanemøllen → Friheden is 2 zones and the way back 3; Rejsekort is 2 both ways.
+  const byStog = (a: string, b: string) =>
+    plan(tt, { from: st(a), to: st(b), timeMs: t8 }).map(rides).filter((rs) => rs.every((x) => x.route.mode === "stog")).map((rs) => tripZones(ix, rs));
+  if (st("Svanemøllen") >= 0 && st("Friheden") >= 0) {
+    const out = byStog("Svanemøllen", "Friheden"), back = byStog("Friheden", "Svanemøllen");
+    const fmt = (zs: typeof out) => zs.map((z) => `${z?.ticket}/${z?.rejsekort}`).join(" ");
+    check(out.length > 0 && back.length > 0 && out.every((z) => z?.ticket === 2 && z.rejsekort === 2) && back.every((z) => z?.ticket === 3 && z.rejsekort === 2),
+      `DOT's example: Svanemøllen → Friheden 2 zones, back 3, Rejsekort 2 both ways (${fmt(out)} | ${fmt(back)})`);
+  }
+  // Official stop zones (data/stop-zones.json). Bus 192 leaves Lyngby St. along the zone 41/51 border, which
+  // the map counted as zone 51, but all its stops are in 41, 31 and 30: with 1A on to Callisensvej it's 3 zones.
+  const s192 = tt.j.stops.id.indexOf("000000056332");
+  if (ly >= 0 && s192 >= 0 && tt.stopZones(s192)) {
+    const stog = tt.stopZones(tt.j.stops.id.indexOf("000008600675"));
+    check(tt.stopZones(s192)?.join() === "41" && stog?.join() === "41,51", `Lyngby St.: the 192's stop is in zone 41, the S-tog in 41 and 51 (${tt.stopZones(s192)} | ${stog})`);
+    const ride = (a: string, b: string, line: string) => {
+      const o = directDepartures(tt, st(a), st(b), t8, 40).find((x) => x.dep.route.short === line);
+      return o && buildLeg(tt, o.p, o.t, o.bi, o.ai, o.dep.serviceDate);
+    };
+    const a = ride("Lyngby", "Hellerup", "192"), b = ride("Hellerup", "Callisensvej (Strandvejen)", "1A");
+    const z = a && b ? tripZones(ix, [a, b]) : null;
+    check(z?.ticket === 3 && z.rejsekort === 3 && z.start.join() === "41" && !z.zones.includes("51"),
+      `Lyngby St. → Callisensvej by 192 and 1A is 3 zones and never in 51 (${z ? `${z.zones.join(">")}=${z.ticket}, Rejsekort ${z.rejsekort}` : "rides not found"})`);
+  }
+}
+
+// Stop zones (lib/stop-zones.ts): Movia's register matched to the feed by stop number and position, stations by name.
+{
+  const m = matchStopZones(
+    {
+      id: ["000000056332", "000000001407", "000008600675", "000008600765", "000000099999"],
+      name: ["Lyngby St. (Jernbanepladsen)", "Gribsø St.", "Lyngby St.", "Peter Bangsvej St.", "Lyngby Hovedgade"],
+      lat: [55.76794, 56.0256, 55.76784, 55.67575, 55.7695],
+      lon: [12.50518, 12.2348, 12.50373, 12.4984, 12.5043],
+    },
+    {
+      generatedAt: "",
+      source: "",
+      stops: [["56332", 55.76788, 12.5051, "41"], ["1407", 55.7166, 12.5622, "2"], ["1407", 56.0255, 12.2347, "19"]],
+      stations: [["Lyngby St.", 55.76808, 12.5031, ["41", "51"]], ["Peter Bangs Vej St.", 55.67567, 12.49833, ["2"]]],
+    },
+  );
+  check(m[0]?.join() === "41", "a bus stop gets its zone by stop number");
+  check(m[1]?.join() === "19", "a stop number used in two towns is told apart by position (Gribsø St., zone 19)");
+  check(m[2]?.join() === "41,51", "a station on a zone border gets both zones (Lyngby St., 41 and 51)");
+  check(m[3]?.join() === "2", "stations match despite spelling (Peter Bangsvej / Peter Bangs Vej)");
+  check(m[4] === null, "a stop named after a station nearby doesn't get its zones (Lyngby Hovedgade)");
 }
 
 // Fares (lib/fares.ts): DOT's 2026 adult prices and Rejsekort's 20 % off-peak discount.
