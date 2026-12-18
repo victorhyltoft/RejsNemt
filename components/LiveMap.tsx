@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Map as MbMap, GeoJSONSource, Popup } from "mapbox-gl";
 import type { NetworkJson } from "@/lib/format";
 import type { Itinerary, Realtime, VehicleTrip } from "@/lib/types";
-import { api, fmt, geoAllowed, geoOf, ld, loadZones, patternGeos, rtKey, rtStatus, sv } from "@/lib/client";
+import { api, fmt, geoAllowed, geoOf, ld, loadZones, patternGeos, rtAge, rtKey, rtStatus, sv } from "@/lib/client";
 import { positionAt } from "@/lib/vehicle-position";
 import { MODE_LABEL } from "@/lib/modes";
 import { rtIconHtml } from "./RtIcon";
@@ -75,16 +75,7 @@ function popupHtml(v: VehicleTrip, now: number, link = true) {
   const pos = g ? positionAt(v, g, now) : null;
   const st = rtStatus(v.rt);
   const next = pos && g ? g.stops[pos.next] : null;
-  const ago = v.rt ? Math.max(0, Math.round((now - v.rt.at) / 1000)) : null;
-  const upd = v.rt
-    ? v.rt.source === "mock"
-      ? "Demo-forsinkelse"
-      : ago! < 10
-        ? "Opdateret lige nu"
-        : ago! < 90
-          ? `Opdateret for ${ago} sek. siden`
-          : `Opdateret for ${Math.round(ago! / 60)} min. siden`
-    : "Position ud fra køreplanen";
+  const upd = v.rt ? rtAge(v.rt, now) : "Position ud fra køreplanen";
   return `<div class="vp">
     <div class="vp-h"><span class="lb ${v.route.mode}" style="background:${v.route.color};color:${v.route.text}">${esc(v.route.short)}</span><b>${esc(v.headsign)}</b></div>
     <div class="vp-s">${rtIconHtml(v.rt)}<span class="${st.cls}">${st.label}</span>${next && pos ? ` · ${pos.state === "stopped" ? "ved" : "næste"} ${esc(next.name)} ${fmt(pos.nextTime)}` : ""}</div>

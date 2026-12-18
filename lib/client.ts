@@ -157,6 +157,27 @@ export function rtStatus(rt?: Realtime | null) {
   return { label: rt.uncertain ? "Usikker prognose" : "Til tiden", cls: "soon" };
 }
 
+/** How long ago the live state was recorded by the operator ("Opdateret for 12 sek. siden"). */
+export function rtAge(rt: Realtime, now = Date.now()) {
+  if (rt.source === "mock") return "Demo-forsinkelse";
+  const s = Math.max(0, Math.round((now - rt.at) / 1000));
+  if (s < 10) return "Opdateret lige nu";
+  if (s < 90) return `Opdateret for ${s} sek. siden`;
+  if (s < 90 * 60) return `Opdateret for ${Math.round(s / 60)} min. siden`;
+  return `Opdateret for ${Math.round(s / 3600)} t. siden`;
+}
+
+/** What a trip's live state is based on, in a sentence. */
+export function rtSource(rt?: Realtime | null) {
+  if (!rt?.live) return "Ingen live-data for denne afgang. Tiderne er fra køreplanen.";
+  if (rt.source === "mock") return "Opdigtet forsinkelse til demo.";
+  const from = rt.source === "siri" ? "operatørens prognose via Rejseplanens SIRI-ET-feed" : "Rejseplanens API";
+  return `Kilde: ${from}.${rt.uncertain ? " Operatøren markerer prognosen som usikker." : ""}`;
+}
+
+/** A clock time with seconds, in Danish time. */
+export const fmtSecs = (ms: number) => new Date(ms).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).replace(/\./g, ":");
+
 export function localFromMs(ms: number) {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, "0");
