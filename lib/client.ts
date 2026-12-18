@@ -151,9 +151,10 @@ export function rtStatus(rt?: Realtime | null) {
   if (rt.cancelled) return { label: "Aflyst", cls: "late" };
   if (!rt.live) return { label: "Ingen live-data", cls: "muted" };
   const m = Math.round(rt.delay / 60);
-  if (m >= 1) return { label: `Forsinket ${m} min`, cls: "late" };
-  if (m <= -1) return { label: `${-m} min før tid`, cls: "soon" };
-  return { label: "Til tiden", cls: "soon" };
+  const ca = rt.uncertain ? "ca. " : "";
+  if (m >= 1) return { label: `Forsinket ${ca}${m} min`, cls: "late" };
+  if (m <= -1) return { label: `${ca}${-m} min før tid`, cls: "soon" };
+  return { label: rt.uncertain ? "Usikker prognose" : "Til tiden", cls: "soon" };
 }
 
 export function localFromMs(ms: number) {

@@ -13,10 +13,14 @@
     "zones": "tsx scripts/build-zones.ts",
     "gtfs:sample": "tsx scripts/make-sample-gtfs.ts && tsx scripts/build-gtfs.ts --file fixtures/sample-gtfs.zip",
     "test": "tsx scripts/selftest.ts",
+    "siri:check": "tsx scripts/siri-check.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@azure/identity": "^4.14.1",
+    "@azure/service-bus": "^7.9.5",
     "csv-parse": "^6.1.0",
+    "fast-xml-parser": "^5.12.1",
     "mapbox-gl": "^3.15.0",
     "next": "^16.0.0",
     "react": "^19.2.0",

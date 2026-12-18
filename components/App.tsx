@@ -750,7 +750,7 @@ function Deps(p: { board: Ref; bmode: "all" | Mode; onLine: OpenLine; onMode: (m
   // A remembered filter for a mode this station doesn't have would hide everything.
   const bmode = p.bmode !== "all" && deps?.length && !modes.includes(p.bmode) ? "all" : p.bmode;
   const list = (deps || []).filter((d) => (bmode === "all" || d.route.mode === bmode) && d.time + (d.rt?.delay ?? 0) * 1000 > now - 60e3).sort((a, b) => a.time + (a.rt?.delay ?? 0) * 1000 - b.time - (b.rt?.delay ?? 0) * 1000).slice(0, 30);
-  const live = (deps || []).some((d) => d.rt?.source === "api");
+  const live = (deps || []).some((d) => d.rt && d.rt.source !== "mock");
   return (
     <>
       <div className="top"><div><div className="hello">{live ? <><span className="pulse" />Live-data</> : "Fra køreplanen"}</div><h1>Afgange</h1></div></div>

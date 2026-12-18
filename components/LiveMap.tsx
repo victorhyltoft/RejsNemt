@@ -88,7 +88,7 @@ function popupHtml(v: VehicleTrip, now: number, link = true) {
   return `<div class="vp">
     <div class="vp-h"><span class="lb ${v.route.mode}" style="background:${v.route.color};color:${v.route.text}">${esc(v.route.short)}</span><b>${esc(v.headsign)}</b></div>
     <div class="vp-s">${rtIconHtml(v.rt)}<span class="${st.cls}">${st.label}</span>${next && pos ? ` · ${pos.state === "stopped" ? "ved" : "næste"} ${esc(next.name)} ${fmt(pos.nextTime)}` : ""}</div>
-    <div class="vp-u">${v.rt && v.rt.source === "api" ? '<span class="pulse"></span>' : ""}${MODE_LABEL[v.route.mode]} · ${upd}</div>
+    <div class="vp-u">${v.rt && v.rt.source !== "mock" ? '<span class="pulse"></span>' : ""}${MODE_LABEL[v.route.mode]} · ${upd}</div>
     ${link ? `<button class="vp-link" data-line="${v.pattern}" data-trip="${esc(v.tripId)}" data-date="${v.serviceDate}">Se hele linjen ›</button>` : ""}
   </div>`;
 }

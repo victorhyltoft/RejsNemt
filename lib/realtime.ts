@@ -2,6 +2,8 @@ import type { Timetable } from "./timetable";
 import type { Departure, Realtime } from "./types";
 import { departures } from "./schedule";
 import { toLocal } from "./time";
+import { timetable } from "./timetable";
+import { siriConfigured, siriRt, siriUsage } from "./siri";
 
 const KEY = process.env.REJSEPLANEN_API_KEY || "";
 const BASE = (process.env.REJSEPLANEN_API_BASE || "https://www.rejseplanen.dk/api").replace(/\/$/, "");
@@ -10,7 +12,8 @@ const DAILY_LIMIT = +(process.env.RT_DAILY_LIMIT || 1500);
 const BOARD_TTL = 30_000;
 const TRIP_TTL = 120_000;
 
-export const realtimeMode: "api" | "mock" | "off" = KEY ? "api" : MOCK ? "mock" : "off";
+// The SIRI-ET feed wins when it runs (a local server with the SIRI_* variables): it is free and has no budget.
+export const realtimeMode: "siri" | "api" | "mock" | "off" = siriConfigured() ? "siri" : KEY ? "api" : MOCK ? "mock" : "off";
 
 const tripRt = new Map<string, Realtime>();
 const boardAt = new Map<number, number>();
@@ -19,7 +22,9 @@ const budget = { day: "", used: 0 };
 
 const tk = (id: string, ymd: string) => `${id}|${ymd}`;
 
-export function cachedRt(id: string, ymd: string): Realtime | undefined {
+/** A trip's live state; `idx`, the trip's stop position, asks for the delay at that stop where the source knows it. */
+export function cachedRt(id: string, ymd: string, idx?: number): Realtime | undefined {
+  if (realtimeMode === "siri") return siriRt(timetable(), id, ymd, Date.now(), idx);
   const r = tripRt.get(tk(id, ymd));
   if (r && Date.now() - r.at < TRIP_TTL * 5) return r;
   if (realtimeMode === "mock") return mockRt(id, ymd);
@@ -27,6 +32,7 @@ export function cachedRt(id: string, ymd: string): Realtime | undefined {
 }
 
 export function usage() {
+  if (realtimeMode === "siri") return { mode: realtimeMode, siri: siriUsage() };
   return { mode: realtimeMode, callsToday: budget.used, dailyLimit: DAILY_LIMIT };
 }
 
@@ -134,7 +140,7 @@ export async function withRealtime(tt: Timetable, station: number, deps: Departu
   } catch (e) {
     console.warn("realtime", (e as Error).message);
   }
-  return deps.map((d) => ({ ...d, rt: cachedRt(d.tripId, d.serviceDate) }));
+  return deps.map((d) => ({ ...d, rt: cachedRt(d.tripId, d.serviceDate, d.idx) }));
 }
 
 export async function tripRealtime(tt: Timetable, id: string, ymd: string): Promise<Realtime | undefined> {

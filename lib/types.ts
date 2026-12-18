@@ -73,8 +73,11 @@ export interface Realtime {
   live: boolean;
   cancelled?: boolean;
   track?: string;
+  /** The operator marks the prediction as inaccurate (SIRI-ET PredictionInaccurate). */
+  uncertain?: boolean;
   at: number;
-  source: "api" | "mock";
+  /** "api": Rejseplanen's API, "siri": the SIRI-ET feed, "mock": invented for demos. */
+  source: "api" | "siri" | "mock";
 }
 
 export interface VehicleTrip {
