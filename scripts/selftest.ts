@@ -200,7 +200,7 @@ if (fs.existsSync(zonesFile)) {
     };
     const journey = (o: { line: string; published?: string; ref?: string; at: number; est?: string; rec?: string; extra?: string }) =>
       `<EstimatedVehicleJourney><RecordedAtTime>${iso(o.at)}</RecordedAtTime><LineRef>${o.line}</LineRef><FramedVehicleJourneyRef><DataFrameRef>${frame}</DataFrameRef><DatedVehicleJourneyRef>${o.ref ?? "J1"}</DatedVehicleJourneyRef></FramedVehicleJourneyRef><PublishedLineName>${o.published ?? o.line}</PublishedLineName><Monitored>true</Monitored>${o.extra ?? ""}${o.rec ? `<RecordedCalls>${o.rec}</RecordedCalls>` : ""}${o.est ? `<EstimatedCalls>${o.est}</EstimatedCalls>` : ""}<IsCompleteStopSequence>false</IsCompleteStopSequence></EstimatedVehicleJourney>`;
-    return { id: tt.j.trips.id[tt.tripGlobal(x.p, x.t)], short: tt.j.routes.short[P.route[x.p]], dep: (i: number) => tt.dep(x.p, x.t, i), call, journey };
+    return { id: tt.j.trips.id[tt.tripGlobal(x.p, x.t)], short: tt.j.routes.short[P.route[x.p]], dep: (i: number) => tt.dep(x.p, x.t, i), stop, call, journey };
   };
   check(!!bus, "found a bus trip running tomorrow for the SIRI-ET checks");
   if (bus) {
@@ -230,6 +230,29 @@ if (fs.existsSync(zonesFile)) {
     resetSiri();
     ingestSiri(doc(b.journey({ line: b.short, at: t0, est: b.call(3, 240), extra: "<PredictionInaccurate>true</PredictionInaccurate>" })), "t", ms(t0));
     check(siriRt(tt, b.id, day, ms(t0), 5)?.uncertain === true, "a prediction the operator marks inaccurate is flagged uncertain");
+
+    // Movia's "999999-" refs, as seen in the feed: the same trip under a new ref every 10-20 s, the old ref
+    // withdrawn (no times) at the same RecordedAtTime, before or after the new one arrives.
+    const M = "t-distribution-788";
+    const est = (d?: number) => b.call(3, d) + b.call(4, d) + b.call(8, d);
+    const send = (at: number, ...js: string[]) => ingestSiri(doc(js.join("")), M, ms(at));
+    resetSiri();
+    send(t0, b.journey({ line: b.short, ref: "999999-1", at: t0, est: est(120) }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-1", at: t0 + 15, est: est() }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-2", at: t0 + 15, est: est(240) }));
+    send(t0 + 30, b.journey({ line: b.short, ref: "999999-3", at: t0 + 30, est: est(300) }), b.journey({ line: b.short, ref: "999999-2", at: t0 + 30, est: est() }));
+    check(siriRt(tt, b.id, day, ms(t0 + 30), 5)?.delay === 300 && siriStore().journeys.size === 1, "a trip that changes ref every few seconds stays one journey, with the newest prediction, whichever order the withdrawal comes in");
+    send(b.dep(8) + 300, b.journey({ line: b.short, ref: "999999-9", at: b.dep(8) + 300, rec: b.call(3, 290, "Recorded") + b.call(4, 295, "Recorded") + b.call(8, 300, "Recorded") }));
+    const acc10 = siriStore().stats.accuracy[M]?.p10;
+    check(acc10?.n === 3 && acc10.within1 === 3, `predictions made 10 min ahead under one ref are scored when the calls pass under another (${acc10?.n})`);
+    resetSiri();
+    send(t0, b.journey({ line: b.short, ref: "999999-1", at: t0, est: est(120) }));
+    send(t0 + 15, b.journey({ line: b.short, ref: "999999-1", at: t0 + 15, est: est() }));
+    check(siriRt(tt, b.id, day, ms(t0 + 15), 5) === undefined, "a trip whose predictions are withdrawn with no replacement goes back to scheduled");
+    resetSiri();
+    const before = `<EstimatedCall><StopPointRef>${b.stop(0)}</StopPointRef><AimedArrivalTime>${iso(b.dep(0) - 900)}</AimedArrivalTime><ExpectedArrivalTime>${iso(b.dep(0) - 840)}</ExpectedArrivalTime></EstimatedCall>`;
+    send(t0, b.journey({ line: b.short, ref: "prev", at: t0, est: before + b.call(0, 60) }));
+    check(siriRt(tt, b.id, day, ms(t0), 0) === undefined, "a journey sharing only one call with the trip (the previous trip ending where it starts) is not the trip");
   }
   const re = find((p) => tt.j.routes.mode[P.route[p]] === "tog" && tt.j.routes.short[P.route[p]] === "RE" && P.nStops[p] >= 4);
   if (re) {

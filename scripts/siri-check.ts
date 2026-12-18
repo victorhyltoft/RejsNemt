@@ -9,7 +9,7 @@
  */
 import nextEnv from "@next/env";
 import { timetable } from "../lib/timetable";
-import { journeyOf, siriConfigured, siriStore, type Accuracy } from "../lib/siri";
+import { callKey, journeyOf, siriConfigured, siriStore, stopNumber, type Accuracy } from "../lib/siri";
 import { startSiri } from "../lib/siri-listen";
 import { addDays, serviceDayStartMs, toLocal } from "../lib/time";
 
@@ -30,32 +30,54 @@ const hhmm = (day: string, secs: number) => {
   return `${String(Math.floor(l.secs / 3600)).padStart(2, "0")}:${String(Math.floor((l.secs % 3600) / 60)).padStart(2, "0")}`;
 };
 
-// Match every trip running today (and yesterday's after midnight) against the feed.
+// Match every trip running today (and yesterday's after midnight) against the feed, and note which of the
+// feed's calls are a timetable call at all: a journey with none is outside the timetable (DSB's trains in
+// Jutland, say), not a failed match.
 const today = toLocal(Date.now()).ymd;
 const matched = new Set<unknown>();
+const feedKeys = new Map<string, Set<number>>();
+for (const j of s.journeys.values()) {
+  const set = feedKeys.get(j.day) ?? new Set<number>();
+  feedKeys.set(j.day, set);
+  for (const k of j.calls.keys()) set.add(k);
+}
+const inTimetable = new Set<string>();
 for (const ymd of [addDays(today, -1), today]) {
   const day = tt.dayIndex(ymd);
+  const keys = feedKeys.get(ymd);
   for (let g = 0; g < tt.j.trips.id.length; g++) {
     if (!tt.active(tt.j.trips.service[g], day)) continue;
     const j = journeyOf(tt, tt.j.trips.id[g], ymd);
     if (j) matched.add(j);
+    if (!keys) continue;
+    const { p, t } = tt.tripPattern(g);
+    for (let i = 0; i < tt.j.patterns.nStops[p]; i++) {
+      const stop = stopNumber(tt.j.stops.id[tt.stopOf(p, i)]);
+      for (const secs of [tt.dep(p, t, i), tt.arr(p, t, i)]) if (keys.has(callKey(stop, secs))) inTimetable.add(`${ymd}|${callKey(stop, secs)}`);
+    }
   }
 }
 
 console.log(`\n${s.stats.messages} messages (${(s.stats.bytes / 1e6).toFixed(1)} MB), ${s.stats.skippedOld} too old to read, ${s.stats.parseErrors} unreadable, ${s.stats.errors} errors${s.stats.lastError ? ` (last: ${s.stats.lastError})` : ""}`);
-const byTopic = new Map<string, { all: number; hit: number; misses: string[] }>();
+console.log(`${s.stats.mergedRefs} new refs recognised as a journey already held, ${s.stats.ignoredReplaced} withdrawals of replaced refs ignored`);
+const byTopic = new Map<string, { all: number; hit: number; live: number; outside: number; misses: string[] }>();
 for (const j of s.journeys.values()) {
-  const t = byTopic.get(j.topic) ?? { all: 0, hit: 0, misses: [] };
+  const t = byTopic.get(j.topic) ?? { all: 0, hit: 0, live: 0, outside: 0, misses: [] };
   byTopic.set(j.topic, t);
   t.all++;
-  if (matched.has(j)) t.hit++;
+  if (matched.has(j)) {
+    t.hit++;
+    if (j.liveAt) t.live++;
+  } else if (![...j.calls.keys()].some((k) => inTimetable.has(`${j.day}|${k}`))) t.outside++;
   else if (t.misses.length < 5) {
     const first = [...j.calls.values()].sort((a, b) => a.aimed - b.aimed)[0];
-    t.misses.push(`${j.published || j.line} (line ${j.line}), first call stop ${first?.stop} at ${first ? hhmm(j.day, first.aimed) : "?"} on ${j.day}`);
+    t.misses.push(`${j.published || j.line} (line ${j.line}, ${j.key}), ${j.calls.size} calls, first at stop ${first?.stop} at ${first ? hhmm(j.day, first.aimed) : "?"} on ${j.day}`);
   }
 }
 for (const [topic, t] of byTopic) {
-  console.log(`\n${topic}: ${s.stats.perTopic[topic]?.messages ?? 0} messages, ${t.all} journeys, ${t.hit} matched to a timetable trip (${t.all ? Math.round((100 * t.hit) / t.all) : 0} %)`);
+  const inside = t.all - t.outside;
+  console.log(`\n${topic}: ${s.stats.perTopic[topic]?.messages ?? 0} messages, ${t.all} journeys, ${t.outside} outside the timetable`);
+  console.log(`  ${t.hit} of the other ${inside} matched to a timetable trip (${inside ? Math.round((100 * t.hit) / inside) : 0} %), ${t.live} of them with predictions`);
   for (const m of t.misses) console.log(`  not matched: ${m}`);
 }
 

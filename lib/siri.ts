@@ -20,6 +20,13 @@ import { serviceDayStartMs } from "./time";
  *   the journey that calls at the trip's stops at the trip's own scheduled seconds, on the same line.
  * - A call can come without any expected time (about half the S-tog's, reportedly). That is "no prediction",
  *   never "on time": a trip only gets a delay from a call whose time was predicted or recorded.
+ * - Movia buses not tied to a vehicle journey come as "999999-<n>" and get a new ref every 10-20 seconds
+ *   (measured 18 Dec 2026: up to eight refs per trip in two minutes). The old ref is withdrawn at the same
+ *   RecordedAtTime, Monitored false and no expected times, sometimes in the message before the new one. So a
+ *   ref is not a journey: a new ref with the same line and two calls at the same stops and scheduled seconds
+ *   is the journey already held, and a message without times from a ref that has been replaced is ignored.
+ *   Without this a trip froze on whichever copy was seen first, often one with no predictions, and the
+ *   predictions made 10 minutes ahead were never there to score once the call passed.
  *
  * State lives on globalThis because Next.js may load this module twice in one process (once for
  * instrumentation.ts, which starts the listener, and once for the route handlers that read it).
@@ -52,6 +59,9 @@ interface Journey {
   inaccurate: boolean;
   /** When the producer recorded the latest update, ms. */
   at: number;
+  /** The ref whose message last carried a predicted time or a cancellation, and when it was recorded. */
+  liveRef?: string;
+  liveAt: number;
   calls: Map<number, Call>;
   /** Latest aimed time of any call seen, to tell when the journey is over. */
   last: number;
@@ -79,13 +89,19 @@ export interface SiriStats {
   lastError?: string;
   lastMessageAt?: number;
   perTopic: Record<string, { messages: number; lastAt: number }>;
+  /** New refs recognised as a journey already held, and messages without times from replaced refs, ignored. */
+  mergedRefs: number;
+  ignoredReplaced: number;
   /** Per topic, then per horizon: predictions 10, 5 and 2 minutes ahead, and the timetable on the same calls. */
   accuracy: Record<string, Partial<Record<Horizon, Accuracy>>>;
   connected: string[];
 }
 
 interface Store {
+  /** One entry per journey, under the first ref it came with. */
   journeys: Map<string, Journey>;
+  /** "day|ref" -> the journey that ref belongs to, and when the ref was last seen. */
+  refs: Map<string, { j: Journey; ref: string; seen: number }>;
   /** Per service day: stop * 2e5 + aimed seconds -> journeys calling there then. */
   byCall: Map<string, Map<number, Journey[]>>;
   /** GTFS "tripId|ymd" -> its journey, or null with when it was last looked for. */
@@ -98,9 +114,10 @@ const g = globalThis as unknown as { __rejsnemtSiri?: Store };
 export function siriStore(): Store {
   return (g.__rejsnemtSiri ??= {
     journeys: new Map(),
+    refs: new Map(),
     byCall: new Map(),
     tripCache: new Map(),
-    stats: { started: Date.now(), messages: 0, bytes: 0, journeyUpdates: 0, skippedOld: 0, parseErrors: 0, errors: 0, perTopic: {}, accuracy: {}, connected: [] },
+    stats: { started: Date.now(), messages: 0, bytes: 0, journeyUpdates: 0, skippedOld: 0, parseErrors: 0, errors: 0, perTopic: {}, mergedRefs: 0, ignoredReplaced: 0, accuracy: {}, connected: [] },
     sweptAt: Date.now(),
   });
 }
@@ -124,8 +141,9 @@ const parser = new XMLParser({
 });
 
 const CALL_KEY = 2e5;
-const callKey = (stop: number, aimed: number) => stop * CALL_KEY + aimed;
-const stopNumber = (ref: unknown) => {
+/** A call's identity: the stop and its scheduled second of the service day. */
+export const callKey = (stop: number, aimed: number) => stop * CALL_KEY + aimed;
+export const stopNumber = (ref: unknown) => {
   const s = String(ref ?? "").trim();
   return /^\d+$/.test(s) ? Number(s) : NaN;
 };
@@ -225,27 +243,39 @@ export function ingestSiri(xml: string, topic = "", receivedAt = Date.now()): nu
     const day = ymdOf(date);
     const key = `${day}|${ref}`;
     const dayStart = serviceDayStartMs(day);
-    let j = s.journeys.get(key);
-    if (!j) {
-      j = { key, day, topic, line: "", published: "", cancelled: false, monitored: false, inaccurate: false, at: 0, calls: new Map(), last: 0 };
-      s.journeys.set(key, j);
+    const line = String(ev.LineRef ?? "").trim();
+    const calls = [
+      ...(ev.RecordedCalls?.RecordedCall || []).map((c: any) => readCall(c, true, dayStart)),
+      ...(ev.EstimatedCalls?.EstimatedCall || []).map((c: any) => readCall(c, false, dayStart)),
+    ].filter((c): c is Call => !!c);
+    let index = s.byCall.get(day);
+    if (!index) s.byCall.set(day, (index = new Map()));
+    let j = s.refs.get(key)?.j;
+    if (!j || j.gone) {
+      j = sameTrip(index, line, calls);
+      if (j) s.stats.mergedRefs++;
+      else {
+        j = { key, day, topic, line, published: "", cancelled: false, monitored: false, inaccurate: false, at: 0, liveAt: 0, calls: new Map(), last: 0 };
+        s.journeys.set(key, j);
+      }
     }
-    j.line = String(ev.LineRef ?? j.line).trim();
+    s.refs.set(key, { j, ref, seen: receivedAt });
+    const informative = bool(ev.Cancellation) || calls.some((c) => c.known || c.cancelled);
+    // A ref that has been replaced by another one with predictions is being withdrawn: not news about the trip.
+    if (!informative && j.liveRef !== undefined && j.liveRef !== ref) {
+      s.stats.ignoredReplaced++;
+      continue;
+    }
+    j.line = line || j.line;
     j.published = String(ev.PublishedLineName ?? j.published).trim();
     j.cancelled = bool(ev.Cancellation);
     if (ev.Monitored !== undefined) j.monitored = bool(ev.Monitored);
     j.inaccurate = bool(ev.PredictionInaccurate);
     const rec = Date.parse(ev.RecordedAtTime || "");
     j.at = Number.isFinite(rec) ? rec : receivedAt;
+    if (informative) (j.liveRef = ref), (j.liveAt = j.at);
     const nowSecs = (j.at - dayStart) / 1000;
-    let index = s.byCall.get(day);
-    if (!index) s.byCall.set(day, (index = new Map()));
-    const calls = [
-      ...(ev.RecordedCalls?.RecordedCall || []).map((c: any) => readCall(c, true, dayStart)),
-      ...(ev.EstimatedCalls?.EstimatedCall || []).map((c: any) => readCall(c, false, dayStart)),
-    ];
     for (const c of calls) {
-      if (!c) continue;
       const k = callKey(c.stop, c.aimed);
       const prev = j.calls.get(k);
       if (!prev) {
@@ -279,7 +309,25 @@ function sweep(s: Store, now: number) {
     }
   }
   for (const [day, index] of s.byCall) if (!index.size) s.byCall.delete(day);
-  for (const [k, v] of s.tripCache) if (v.j?.gone || now - v.at > 30 * 60e3) s.tripCache.delete(k);
+  // A replaced ref is only sent again to withdraw it, right away; if it does come back after this, its calls find
+  // the journey again.
+  for (const [k, r] of s.refs) if (r.j.gone || (now - r.seen > 10 * 60e3 && r.j.liveRef !== r.ref)) s.refs.delete(k);
+  for (const [k, v] of s.tripCache) if (v.j?.gone || now - v.at > 60e3) s.tripCache.delete(k);
+}
+
+/**
+ * The journey already held for the same trip under another ref: on the same line, with at least two calls at
+ * the same stops and scheduled seconds. One shared call is not enough: a bus arriving at its terminus and the
+ * next trip leaving from it share a stop and a second.
+ */
+function sameTrip(index: Map<number, Journey[]>, line: string, calls: Call[]): Journey | undefined {
+  const l = norm(line);
+  const shared = new Map<Journey, number>();
+  for (const c of calls) for (const j of index.get(callKey(c.stop, c.aimed)) || []) if (!j.gone && norm(j.line) === l) shared.set(j, (shared.get(j) || 0) + 1);
+  let best: Journey | undefined;
+  let bestN = 1;
+  for (const [j, n] of shared) if (n > bestN || (n === bestN && best && j.at > best.at)) (best = j), (bestN = n);
+  return best;
 }
 
 const norm = (x: string) => x.toLowerCase().replace(/\s+/g, "");
@@ -313,28 +361,28 @@ function tripKeys(tt: Timetable, tripId: string): { keys: number[][]; short: str
 }
 
 /**
- * The feed's journey for a timetable trip on service day `ymd`: the one that shares the most calls (stop and
- * scheduled second) with the trip, on the same line. A DSB train whose product can't be compared needs two
- * shared calls.
+ * The feed's journey for a timetable trip on service day `ymd`: one on the same line that calls at the trip's
+ * stops at the trip's scheduled seconds, two of them unless the journey only has one call (a bus's terminus
+ * and the next trip's start share one). A DSB train whose product can't be compared always needs two. Should
+ * the trip still have several (a ref whose first message shared too little to be merged), the one that most
+ * recently had predictions wins. Looked up again after 15 seconds, so a newer journey is picked up.
  */
 export function journeyOf(tt: Timetable, tripId: string, ymd: string, now = Date.now()): Journey | null {
   const s = siriStore();
   const ck = `${tripId}|${ymd}`;
   const hit = s.tripCache.get(ck);
-  if (hit?.j && !hit.j.gone) return hit.j;
-  if (hit && !hit.j && now - hit.at < 30e3) return null;
+  if (hit && now - hit.at < 15e3 && !hit.j?.gone) return hit.j;
   const index = s.byCall.get(ymd);
   const tk = index && tripKeys(tt, tripId);
   let best: Journey | null = null;
   if (index && tk) {
     const shared = new Map<Journey, number>();
     for (const ks of tk.keys) for (const k of ks) for (const j of index.get(k) || []) shared.set(j, (shared.get(j) || 0) + 1);
-    let bestScore = 0;
+    let bf = 0, bn = 0;
     for (const [j, n] of shared) {
       const fit = lineFit(j, tk.short);
-      if (fit === 0 || (fit === 1 && n < 2)) continue;
-      const sc = fit * 1000 + n;
-      if (sc > bestScore) (bestScore = sc), (best = j);
+      if (fit === 0 || (n < 2 && (fit === 1 || j.calls.size > 1))) continue;
+      if (!best || fit > bf || (fit === bf && (j.liveAt > best.liveAt || (j.liveAt === best.liveAt && n > bn)))) (best = j), (bf = fit), (bn = n);
     }
   }
   s.tripCache.set(ck, { j: best, at: now });
@@ -378,5 +426,5 @@ export function siriRt(tt: Timetable, tripId: string, ymd: string, now = Date.no
 
 export function siriUsage() {
   const s = siriStore();
-  return { ...s.stats, journeys: s.journeys.size };
+  return { ...s.stats, journeys: s.journeys.size, refs: s.refs.size };
 }
