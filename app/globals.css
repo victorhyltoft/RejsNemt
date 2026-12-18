@@ -169,7 +169,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute
 .ii svg{width:15px;height:15px;flex:none}
 .chip .ci svg{width:16px;height:16px}
 .spanel{padding:16px;margin-top:12px}
-.spanel .hd{display:flex;align-items:center;gap:12px}
+.spanel .hd{display:flex;align-items:center;gap:12px;margin-bottom:12px}
 .spanel .hd .lead{width:42px;height:42px;border-radius:13px;background:var(--soft);color:var(--accent);display:grid;place-items:center;flex:none}
 .spanel .hd .lead svg{width:20px;height:20px}
 .spanel .hd b{font-size:18px;font-weight:700;display:block}
